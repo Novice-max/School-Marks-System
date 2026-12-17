@@ -26,6 +26,7 @@ public class MarkController {
     private final StudentRepository studentRepository;
     private final ExamRepository examRepository;
     private final SubjectRepository subjectRepository;
+    private final com.school.marks.repository.StudentEnrollmentRepository enrollmentRepository;
 
     // ── Get all exams for a student's class ──
     @GetMapping("/student/{studentId}/exams")
@@ -33,8 +34,11 @@ public class MarkController {
     public ResponseEntity<List<Exam>> getExamsForStudent(@PathVariable Long studentId) {
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new RuntimeException("Student not found"));
-        Long classId = student.getClassRoom().getClassId();
-        List<Exam> exams = examRepository.findByClassRoom_ClassId(classId);
+        // Every class they've been in, so past years' marks stay reachable
+        // (closed years are read-only except for the superadmin)
+        Set<Long> classIds = new HashSet<>(enrollmentRepository.findClassIdsForStudent(studentId));
+        classIds.add(student.getClassRoom().getClassId());
+        List<Exam> exams = examRepository.findByClassRoom_ClassIdInOrderByAcademicYearDescTermDescExamIdDesc(classIds);
         return ResponseEntity.ok(exams);
     }
 

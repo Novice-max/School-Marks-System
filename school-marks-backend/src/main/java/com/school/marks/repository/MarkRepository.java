@@ -18,11 +18,14 @@ public interface MarkRepository extends JpaRepository<Mark, Long> {
 
     List<Mark> findByStudent_StudentId(Long studentId);
 
-    @Query("SELECT m FROM Mark m WHERE m.exam.examId = :examId AND m.student.classRoom.classId = :classId")
+    // History-safe: filters by the EXAM's class, never the student's current class
+    // (after promotion a student's class_id points at next year's class).
+    @Query("SELECT m FROM Mark m JOIN FETCH m.student JOIN FETCH m.subject " +
+           "WHERE m.exam.examId = :examId AND m.exam.classRoom.classId = :classId")
     List<Mark> findByExamIdAndClassId(@Param("examId") Long examId, @Param("classId") Long classId);
 
     @Query("SELECT m.subject.subjectName, AVG(m.score) FROM Mark m " +
-            "WHERE m.exam.examId = :examId AND m.student.classRoom.classId = :classId " +
+            "WHERE m.exam.examId = :examId AND m.exam.classRoom.classId = :classId " +
             "GROUP BY m.subject.subjectName")
     List<Object[]> getSubjectAveragesByExam(@Param("examId") Long examId, @Param("classId") Long classId);
 

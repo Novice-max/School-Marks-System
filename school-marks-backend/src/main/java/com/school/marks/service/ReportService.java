@@ -39,6 +39,7 @@ public class ReportService {
     private final MarkService markService;
     private final ExamRepository examRepository;
     private final StudentRepository studentRepository;
+    private final EnrollmentService enrollmentService;
     private final ClassRoomRepository classRoomRepository;
     private final SubjectRepository subjectRepository;
 
@@ -173,6 +174,10 @@ public class ReportService {
         doc.add(new Paragraph(exam.getClassRoom().getDisplayName() + " \u2014 "
                 + exam.getExamName() + " | Term " + exam.getTerm() + " | " + exam.getAcademicYear())
                 .setFont(regular).setFontSize(11).setTextAlignment(TextAlignment.CENTER));
+        if (exam.getClassRoom().getClassTeacher() != null) {
+            doc.add(new Paragraph("Class Teacher: " + exam.getClassRoom().getClassTeacher().getFullName())
+                    .setFont(regular).setFontSize(10).setTextAlignment(TextAlignment.CENTER));
+        }
         doc.add(new Paragraph(" "));
 
         if (marklist.isEmpty()) {
@@ -208,6 +213,7 @@ public class ReportService {
         int[]    subjectCount_ = new int[subjectCount];
         double   sumOfTotals  = 0;
         double   sumOfAverages = 0;
+        int      withMarks     = 0;   // students who sat at least one subject
 
         boolean alt = false;
         for (StudentMarkSummaryDTO student : marklist) {
@@ -232,9 +238,19 @@ public class ReportService {
                     totalPoints += sm.getScore().doubleValue(); counted++;
                 } else { addCell(table, "-", regular, rc, cf); }
             }
-            double avg = counted > 0 ? BigDecimal.valueOf(totalPoints / counted).setScale(2, RoundingMode.HALF_UP).doubleValue() : 0;
+            if (counted == 0) {
+                // Sat nothing in this exam: listed so it's visible, but shown as "-"
+                // and left out of the class figures (not counted as a zero).
+                addCell(table, "-", regular, rc, cf);
+                addCell(table, "-", regular, rc, cf);
+                addCell(table, "-", regular, rc, cf);
+                alt = !alt;
+                continue;
+            }
+            double avg = BigDecimal.valueOf(totalPoints / counted).setScale(2, RoundingMode.HALF_UP).doubleValue();
             sumOfTotals   += totalPoints;
             sumOfAverages += avg;
+            withMarks++;
             String overallGrade = getGrade(avg);
             addCell(table, String.format("%.1f", totalPoints), regular, rc, cf);
             addCell(table, String.format("%.2f", avg), regular, rc, cf);
@@ -248,7 +264,9 @@ public class ReportService {
         // ── Subject Average row ──
         // Each subject's mean over the students who actually have a mark in it
         // (a "-" is not counted as zero). Coloured by the CBC grade of that mean.
-        double classAvg = sumOfAverages / marklist.size();
+        // Class figures are over the students who sat the exam (no zeros for absentees)
+        int denom = Math.max(withMarks, 1);
+        double classAvg = sumOfAverages / denom;
         addSummaryCell(table, "", bold, cf);
         addSummaryCell(table, "", bold, cf);
         addSummaryCell(table, "Subject Average", bold, cf);
@@ -259,7 +277,7 @@ public class ReportService {
             c.setFontColor(getGradeColor(getGrade(subAvg)));
             table.addCell(c);
         }
-        addSummaryCell(table, String.format("%.1f", sumOfTotals / marklist.size()), bold, cf);
+        addSummaryCell(table, String.format("%.1f", sumOfTotals / denom), bold, cf);
         addSummaryCell(table, String.format("%.2f", classAvg), bold, cf);
         String classGrade = getGrade(classAvg);
         Cell cg = summaryCell(classGrade, bold, cf);
@@ -268,7 +286,8 @@ public class ReportService {
 
         doc.add(table);
         doc.add(new Paragraph("Class Average: " + BigDecimal.valueOf(classAvg).setScale(2, RoundingMode.HALF_UP)
-                + "  |  Total Students: " + marklist.size()).setFont(bold).setFontSize(10).setFontColor(HEADER_COLOR));
+                + "  |  Total Students: " + marklist.size()
+                + (withMarks < marklist.size() ? "  (" + (marklist.size() - withMarks) + " without marks, not counted in averages)" : "")).setFont(bold).setFontSize(10).setFontColor(HEADER_COLOR));
         doc.close(); return baos.toByteArray();
     }
 
@@ -385,7 +404,7 @@ public class ReportService {
         float statPad = p2StatPad(sTotal);
         float p2Mrg   = p2Margin(sTotal);
 
-        List<Student> allStudents = studentRepository.findByClassRoom_ClassIdAndIsActiveTrue(classId);
+        List<Student> allStudents = enrollmentService.rosterFor(classId, studentsWithMarks(batchSlots));
         Map<Long, Map<String, Double>> allStudentSubjectAvgs = new LinkedHashMap<>();
         Map<Long, Double> allStudentOverallAvgs = new LinkedHashMap<>();
         for (Student stu : allStudents) {
@@ -482,13 +501,14 @@ public class ReportService {
     // ══════════════════════════════════════════════════════════════
     public byte[] generateAllTermReportsPdf(Long classId, Integer term, String academicYear) throws Exception {
         ClassRoom classRoom = classRoomRepository.findById(classId).orElseThrow(() -> new RuntimeException("Class not found"));
-        List<Student> students = studentRepository.findByClassRoom_ClassIdAndIsActiveTrue(classId);
-        if (students.isEmpty()) throw new RuntimeException("No active students in this class");
-        students.sort((a,b)->{ int c=a.getLastName().compareToIgnoreCase(b.getLastName()); return c!=0?c:a.getFirstName().compareToIgnoreCase(b.getFirstName()); });
-
         List<Exam> allExams = examRepository.findByClassRoom_ClassIdAndTermAndAcademicYear(classId, term, academicYear);
         List<BatchExamSlot> bSlots = detectBatchExamSlots(allExams);
         if (bSlots.isEmpty()) throw new RuntimeException("No exams found for Term " + term + " " + academicYear);
+
+        // Everyone who was in this class (from enrollment history, sorted by name).
+        // Leavers get a report only if they sat at least one of this term's exams.
+        List<Student> students = enrollmentService.rosterFor(classId, studentsWithMarks(bSlots));
+        if (students.isEmpty()) throw new RuntimeException("No students in this class");
         List<Subject> subjects = reportSubjects(classRoom.getLevelType(), bSlots);
         int sTotal = subjects.size();
 
@@ -878,7 +898,9 @@ public class ReportService {
             }
             doc.add(t);
             addSubjectAveragesTable(doc, ml, bold);
-            double ca=ml.stream().mapToDouble(x->x.getAverage()!=null?x.getAverage():0).average().orElse(0);
+            // Over students who sat the exam only (no zeros for absentees)
+            double ca=ml.stream().filter(x->x.getSubjectMarks()!=null && !x.getSubjectMarks().isEmpty())
+                    .mapToDouble(x->x.getAverage()!=null?x.getAverage():0).average().orElse(0);
             doc.add(new Paragraph(String.format("Class Average: %.2f  |  Students: %d",ca,ml.size())).setFont(bold).setFontSize(10).setFontColor(HEADER_COLOR).setMarginBottom(10));
         }
         doc.close(); return baos.toByteArray();
@@ -903,6 +925,14 @@ public class ReportService {
             .ifPresent(sd->sd.getSubjectMarks().forEach(sm->{ if(sm.getScore()!=null) m.put(sm.getSubjectName(),sm.getScore()); }));
         return m;
     }
+    /** Every student who has at least one mark in any of these exam slots. */
+    private Set<Long> studentsWithMarks(List<BatchExamSlot> slots) {
+        Set<Long> ids = new HashSet<>();
+        for (BatchExamSlot bs : slots)
+            bs.allMarks.forEach((id, marks) -> { if (!marks.isEmpty()) ids.add(id); });
+        return ids;
+    }
+
     private List<BatchExamSlot> detectBatchExamSlots(List<Exam> exams) {
         List<BatchExamSlot> slots = new ArrayList<>();
         Optional<Exam> opener = exams.stream().filter(e->e.getExamName().toLowerCase().contains("opener")).findFirst();

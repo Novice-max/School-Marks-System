@@ -24,6 +24,7 @@ import ControlRoom          from './pages/superadmin/ControlRoom';
 import ActivityLog          from './pages/superadmin/ActivityLog';
 import AdminsPage           from './pages/superadmin/AdminsPage';
 import SubjectsManager      from './pages/superadmin/SubjectsManager';
+import SchoolYearPage       from './pages/superadmin/SchoolYearPage';
 
 const ADMIN_ROLES   = ['ADMIN', 'SUPERADMIN'];   // superadmin can do everything an admin can
 const TEACHER_ROLES = ['TEACHER'];
@@ -58,6 +59,7 @@ function AppRoutes() {
       <Route path="/superadmin/activity" element={<PrivateRoute roles={SUPER_ROLES} shell="super"><ActivityLog /></PrivateRoute>} />
       <Route path="/superadmin/admins"   element={<PrivateRoute roles={SUPER_ROLES} shell="super"><AdminsPage /></PrivateRoute>} />
       <Route path="/superadmin/subjects" element={<PrivateRoute roles={SUPER_ROLES} shell="super"><SubjectsManager /></PrivateRoute>} />
+      <Route path="/superadmin/school-year" element={<PrivateRoute roles={SUPER_ROLES} shell="super"><SchoolYearPage /></PrivateRoute>} />
 
       {/* ── School admin ── */}
       <Route path="/admin"             element={<PrivateRoute roles={ADMIN_ROLES}><AdminDashboard /></PrivateRoute>} />

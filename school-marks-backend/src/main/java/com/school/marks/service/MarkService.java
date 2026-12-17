@@ -25,6 +25,8 @@ public class MarkService {
     private final UserRepository userRepository;
     private final TeacherSubjectAssignmentRepository assignmentRepository;
     private final AuditService auditService;
+    private final EnrollmentService enrollmentService;
+    private final AcademicYearService academicYearService;
 
     // ===================== GRADE CALCULATION =====================
 
@@ -69,6 +71,14 @@ public class MarkService {
         if (user.getRole() == User.Role.TEACHER) {
             checkTeacherMayEnter(user, subject, exam);
         }
+
+        // A closed year is read-only (superadmin corrections excepted)
+        academicYearService.requireMarksWritable(exam, user);
+
+        // The student must have been in this exam's class (any year, so
+        // corrections to last year's marks still work after promotion)
+        enrollmentService.requireEnrolled(exam.getClassRoom().getClassId(),
+                Map.of(student.getStudentId(), student), exam.getClassRoom().getDisplayName());
 
         String grade = calculateCbcGrade(dto.getScore());
         int gradePoints = calculateGradePoints(grade);
@@ -168,21 +178,21 @@ public class MarkService {
         if (user.getRole() == User.Role.TEACHER) {
             checkTeacherMayEnter(user, subject, exam);
         }
+        academicYearService.requireMarksWritable(exam, user);
 
         // Last entry wins if the same student appears twice
         Map<Long, MarkEntryDTO> byStudent = new LinkedHashMap<>();
         for (MarkEntryDTO d : dtos) byStudent.put(d.getStudentId(), d);
 
-        // All students in one query; each must belong to this exam's class
+        // All students in one query; each must have been enrolled in this exam's class.
+        // Checked against enrollment history, not the current class, so a
+        // correction to a past exam still works after the student is promoted.
         Map<Long, Student> students = studentRepository.findAllById(byStudent.keySet()).stream()
                 .collect(Collectors.toMap(Student::getStudentId, st -> st));
         for (Long id : byStudent.keySet()) {
-            Student st = students.get(id);
-            if (st == null) throw new NoSuchElementException("Student not found: " + id);
-            if (st.getClassRoom() == null || !classId.equals(st.getClassRoom().getClassId())) {
-                throw new IllegalArgumentException(st.getFullName() + " is not in this exam's class.");
-            }
+            if (!students.containsKey(id)) throw new NoSuchElementException("Student not found: " + id);
         }
+        enrollmentService.requireEnrolled(classId, students, exam.getClassRoom().getDisplayName());
 
         // All existing marks for this subject + exam in one query
         Map<Long, Mark> existing = markRepository.findByExam_ExamIdAndSubject_SubjectId(examId, subjectId).stream()
@@ -281,14 +291,17 @@ public class MarkService {
         Exam exam = examRepository.findById(examId)
                 .orElseThrow(() -> new RuntimeException("Exam not found"));
 
-        List<Student> students = studentRepository
-                .findByClassRoom_ClassIdAndIsActiveTrue(exam.getClassRoom().getClassId());
-
         List<Mark> allMarks = markRepository.findByExamIdAndClassId(examId, exam.getClassRoom().getClassId());
 
         // Group marks by student
         Map<Long, List<Mark>> marksByStudent = allMarks.stream()
                 .collect(Collectors.groupingBy(m -> m.getStudent().getStudentId()));
+
+        // Who was in this exam's class — from enrollment history, so the list
+        // is the same before and after promotion. Leavers appear only if they
+        // sat this exam.
+        List<Student> students = enrollmentService.rosterFor(
+                exam.getClassRoom().getClassId(), marksByStudent.keySet());
 
         List<StudentMarkSummaryDTO> summaries = new ArrayList<>();
 

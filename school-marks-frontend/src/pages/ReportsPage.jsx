@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getClasses, downloadMarklist, downloadTermReport } from '../api/client';
+import { getClasses, downloadMarklist, downloadTermReport, getAcademicYears } from '../api/client';
 import api from '../api/client';
 import { usePageStyles } from '../styles/pageStyles';
 import toast from 'react-hot-toast';
@@ -50,9 +50,12 @@ export default function ReportsPage() {
   const [cardClass,   setCardClass]   = useState('');
   const [cardStudent, setCardStudent] = useState('');
   const [cardTerm,    setCardTerm]    = useState('1');
-  const [cardYear,    setCardYear]    = useState(new Date().getFullYear().toString());
-
-  const [schoolYear,  setSchoolYear]  = useState(new Date().getFullYear().toString());
+  // One academic year for the whole page. Past (closed) years are an archive:
+  // same reports, read-only data. Defaults to the current year.
+  const [years,       setYears]       = useState([]);
+  const [year,        setYear]        = useState('');
+  const cardYear   = year;
+  const schoolYear = year;
   const [schoolTerm,  setSchoolTerm]  = useState('1');
   const [schoolExam,  setSchoolExam]  = useState('Opener');
 
@@ -61,7 +64,25 @@ export default function ReportsPage() {
     getClasses()
       .then(r => setClasses(r.data))
       .catch(() => toast.error('Failed to load classes'));
+    getAcademicYears()
+      .then(r => {
+        setYears(r.data);
+        const cur = r.data.find(y => y.isCurrent) || r.data[0];
+        if (cur) setYear(cur.academicYear);
+      })
+      .catch(() => toast.error('Failed to load academic years'));
   }, []);
+
+  const yearClasses = classes
+    .filter(c => c.academicYear === year)
+    .sort((a, b) => a.gradeLevel - b.gradeLevel);
+  const selectedYear = years.find(y => y.academicYear === year);
+  const isArchive = selectedYear && selectedYear.status === 'CLOSED';
+
+  const changeYear = (y) => {
+    setYear(y);
+    setListClass(''); setListExam(''); setCardClass(''); setCardStudent('');
+  };
 
   useEffect(() => {
     if (!listClass) { setExams([]); return; }
@@ -204,7 +225,30 @@ export default function ReportsPage() {
         .rp-dot-3 { animation-delay: 0.30s; }
       `}</style>
 
-      <h1 style={s.title}>📄 Reports</h1>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <h1 style={s.title}>📄 Reports</h1>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: t.textMuted }}>
+          Academic year
+          <select style={{ ...rc.select, marginBottom: 0, width: 'auto', minWidth: 150 }} value={year}
+            onChange={e => changeYear(e.target.value)} disabled={busy}>
+            {years.map(y => (
+              <option key={y.academicYear} value={y.academicYear}>
+                {y.academicYear}{y.isCurrent ? ' · current' : y.status === 'CLOSED' ? ' · archive' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {isArchive && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', borderRadius: 10,
+                      margin: '4px 0 18px', background: t.warningBg, border: `1px solid ${t.warningBorder}`,
+                      color: t.warningText, fontSize: 14 }}>
+          <span style={{ fontSize: 18 }}>🗄️</span>
+          <span><b>Archive · {year} · read-only.</b> These reports are printed exactly as the year closed.
+          Marks from {year} can no longer be changed.</span>
+        </div>
+      )}
 
       <div style={rc.grid}>
 
@@ -219,9 +263,9 @@ export default function ReportsPage() {
             onChange={e => { setListClass(e.target.value); setListExam(''); }}
             disabled={busy}>
             <option value="">Select class</option>
-            {classes.map(c => (
+            {yearClasses.map(c => (
               <option key={c.classId} value={c.classId}>
-                {classLabel(c)} {c.academicYear ? `(${c.academicYear})` : ''}
+                {classLabel(c)}
               </option>
             ))}
           </select>
@@ -261,9 +305,9 @@ export default function ReportsPage() {
             onChange={e => { setCardClass(e.target.value); setCardStudent(''); }}
             disabled={busy}>
             <option value="">Select class</option>
-            {classes.map(c => (
+            {yearClasses.map(c => (
               <option key={c.classId} value={c.classId}>
-                {classLabel(c)} {c.academicYear ? `(${c.academicYear})` : ''}
+                {classLabel(c)}
               </option>
             ))}
           </select>
@@ -289,10 +333,6 @@ export default function ReportsPage() {
             <option value="3">Term 3</option>
           </select>
 
-          <label style={rc.label}>Academic Year</label>
-          <input style={rc.select} type="text" value={cardYear}
-            onChange={e => setCardYear(e.target.value)}
-            placeholder="e.g. 2026" disabled={busy} />
 
           {/* Single student row: Download + Preview */}
           <div style={{ display: 'flex', gap: 8 }}>
@@ -327,10 +367,6 @@ export default function ReportsPage() {
             Complete report for all classes (PP1–Grade 9) for a given exam period
           </p>
 
-          <label style={rc.label}>Academic Year</label>
-          <input style={rc.select} type="text" value={schoolYear}
-            onChange={e => setSchoolYear(e.target.value)}
-            placeholder="e.g. 2026" disabled={busy} />
 
           <label style={rc.label}>Term</label>
           <select style={rc.select} value={schoolTerm}

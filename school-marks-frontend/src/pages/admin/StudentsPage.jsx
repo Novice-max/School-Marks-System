@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
-import { getClasses, createStudent } from '../../api/client';
+import { getClasses, createStudent, getAcademicYears } from '../../api/client';
 import api from '../../api/client';
 import { usePageStyles } from '../../styles/pageStyles';
 import Avatar from '../../components/Avatar';
@@ -95,7 +95,16 @@ export default function StudentsPage() {
     return { avg, grade: calculateGrade(avg), count: filled.length, total: editMarksData.length };
   }, [editMarksScores, editMarksData]);
 
-  useEffect(() => { getClasses().then(r => setClasses(r.data)); }, []);
+  // Only the current year's classes: students are managed (and admitted) in
+  // the current year. Past years' class lists live on the Reports page.
+  useEffect(() => {
+    Promise.all([getClasses(), getAcademicYears()])
+      .then(([c, y]) => {
+        const cur = y.data.find(x => x.isCurrent);
+        setClasses(cur ? c.data.filter(x => x.academicYear === cur.academicYear) : c.data);
+      })
+      .catch(() => toast.error('Failed to load classes'));
+  }, []);
 
   const loadStudents = (classId) => {
     if (!classId) return;
@@ -140,7 +149,7 @@ export default function StudentsPage() {
     if (!window.confirm(`${action === 'deactivate' ? 'Deactivate' : 'Reactivate'} ${st.firstName} ${st.lastName}?`)) return;
     setToggling(st.studentId);
     try { await api.post(`/admin/students/${st.studentId}/${action}`); toast.success(`Student ${action}d`); if (selClass) loadStudents(selClass); }
-    catch { toast.error(`Failed to ${action} student`); }
+    catch (err) { toast.error(err.response?.data?.message || err.response?.data || `Failed to ${action} student`); }
     finally { setToggling(null); }
   };
 
@@ -623,7 +632,7 @@ export default function StudentsPage() {
                           <Avatar name={`${st.firstName} ${st.lastName}`} size={32} />
                           <div>
                             <div style={{ fontWeight: 600, color: t.text, whiteSpace: 'nowrap' }}>{st.firstName} {st.lastName}</div>
-                            {st.isActive === false && <span style={{ fontSize: 11, color: t.danger }}>Inactive</span>}
+                            {st.isActive === false && <span style={{ fontSize: 11, color: st.status === 'GRADUATED' ? t.successText : t.danger }}>{st.status === 'GRADUATED' ? 'Graduated' : st.status === 'LEFT' ? 'Left' : 'Inactive'}</span>}
                           </div>
                         </div>
                       </td>
