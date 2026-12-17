@@ -30,6 +30,8 @@ public class AdminController {
     private final PasswordEncoder passwordEncoder;
     private final UserRepository userRepository;
     private final AuditService audit;
+    private final com.school.marks.service.EnrollmentService enrollmentService;
+    private final com.school.marks.service.AcademicYearService academicYearService;
 
     // ── Teachers ──
     @GetMapping("/teachers")
@@ -151,8 +153,16 @@ public class AdminController {
         ClassRoom classRoom = classRoomRepository.findById(classId)
             .orElseThrow(() -> new RuntimeException("Class not found"));
         String before = classRoom.getAcademicYear();
-        if (body.containsKey("academicYear") && !body.get("academicYear").isBlank())
+        // A class that already has students or exams belongs to its year for good:
+        // moving it would move its whole history into another year.
+        if (body.containsKey("academicYear") && !body.get("academicYear").isBlank()
+                && !body.get("academicYear").equals(before)) {
+            boolean hasHistory = !studentRepository.findByClassRoom_ClassId(classId).isEmpty()
+                    || !examRepository.findByClassRoom_ClassId(classId).isEmpty();
+            if (hasHistory) throw new IllegalArgumentException(
+                    classRoom.getDisplayName() + " " + before + " already has students or exams; its year can't be changed.");
             classRoom.setAcademicYear(body.get("academicYear"));
+        }
         ClassRoom saved = classRoomRepository.save(classRoom);
         audit.record(AuditService.CLASSES, "UPDATE", "classes", classId,
                 "Changed academic year of " + saved.getDisplayName(), before, saved.getAcademicYear());
@@ -184,6 +194,13 @@ public class AdminController {
             Long.valueOf(((Map<?,?>)body.get("classRoom")).get("classId").toString())
         ).orElseThrow(() -> new RuntimeException("Class not found"));
 
+        // New students can only join a class of the current year
+        String currentYear = academicYearService.currentYear();
+        if (!currentYear.equals(classRoom.getAcademicYear())) {
+            return ResponseEntity.badRequest().body(Map.of("message",
+                "New students can only be added to a " + currentYear + " class."));
+        }
+
         Student student = Student.builder()
                 .firstName((String) body.get("firstName"))
                 .lastName((String) body.get("lastName"))
@@ -199,6 +216,7 @@ public class AdminController {
         }
 
         Student saved = studentRepository.save(student);
+        enrollmentService.enrollNew(saved, classRoom); // start their enrollment history today
         audit.record(AuditService.STUDENTS, "CREATE", "students", saved.getStudentId(),
                 "Added " + saved.getFullName() + " (" + saved.getAdmissionNumber() + ") to " + classRoom.getDisplayName());
         return ResponseEntity.ok(saved);
@@ -206,7 +224,9 @@ public class AdminController {
 
     @GetMapping("/students/class/{classId}")
     public ResponseEntity<List<Student>> getStudentsByClass(@PathVariable Long classId) {
-        return ResponseEntity.ok(studentRepository.findByClassRoom_ClassId(classId));
+        // Everyone who was ever in this class (from enrollment history), so a
+        // past year's class still lists its students after promotion
+        return ResponseEntity.ok(enrollmentService.everyoneIn(classId));
     }
 
     @GetMapping("/students/{studentId}/latest-marks")
@@ -266,8 +286,10 @@ public class AdminController {
     public ResponseEntity<String> deactivateStudent(@PathVariable Long studentId) {
         Student student = studentRepository.findById(studentId)
             .orElseThrow(() -> new RuntimeException("Student not found"));
-        student.setIsActive(false);
-        studentRepository.save(student);
+        if (student.getStatus() != Student.Status.ACTIVE) {
+            return ResponseEntity.badRequest().body(student.getFullName() + " is already " + student.getStatus());
+        }
+        enrollmentService.markLeft(student); // status LEFT + enrollment closed today
         audit.record(AuditService.STUDENTS, "DEACTIVATE", "students", studentId,
                 "Deactivated " + student.getFullName() + " (" + student.getAdmissionNumber() + ")");
         return ResponseEntity.ok("Student deactivated");
@@ -278,8 +300,7 @@ public class AdminController {
     public ResponseEntity<String> activateStudent(@PathVariable Long studentId) {
         Student student = studentRepository.findById(studentId)
             .orElseThrow(() -> new RuntimeException("Student not found"));
-        student.setIsActive(true);
-        studentRepository.save(student);
+        enrollmentService.reactivate(student, academicYearService.currentYear());
         audit.record(AuditService.STUDENTS, "ACTIVATE", "students", studentId,
                 "Reactivated " + student.getFullName() + " (" + student.getAdmissionNumber() + ")");
         return ResponseEntity.ok("Student activated");
@@ -305,6 +326,7 @@ public class AdminController {
             Long.valueOf(((Map<?,?>)body.get("classRoom")).get("classId").toString())
         ).orElseThrow(() -> new RuntimeException("Class not found"));
 
+        academicYearService.requireOpen((String) body.get("academicYear"), "Creating exams");
         Exam exam = Exam.builder()
                 .examName((String) body.get("examName"))
                 .term(Integer.valueOf(body.get("term").toString()))
@@ -325,6 +347,7 @@ public class AdminController {
         String examName     = (String) body.get("examName");
         Integer term        = Integer.parseInt(body.get("term").toString());
         String academicYear = (String) body.get("academicYear");
+        academicYearService.requireOpen(academicYear, "Creating exams");
         if (examRepository.existsByExamNameAndTermAndAcademicYear(examName, term, academicYear))
             return ResponseEntity.badRequest().body(Map.of("message", examName + " already exists for Term " + term + " " + academicYear));
         List<ClassRoom> classes = classRoomRepository.findByAcademicYear(academicYear);
@@ -350,6 +373,7 @@ public class AdminController {
             @PathVariable String examName,
             @PathVariable Integer term,
             @PathVariable String academicYear) {
+        academicYearService.requireOpen(academicYear, "Deleting exams (and their marks)");
         List<Exam> exams = examRepository.findByExamNameAndTermAndAcademicYear(examName, term, academicYear);
         if (exams.isEmpty()) return ResponseEntity.notFound().build();
         long marksDeleted = 0;
@@ -384,6 +408,7 @@ public class AdminController {
             Long.valueOf(((Map<?,?>)body.get("classRoom")).get("classId").toString())
         ).orElseThrow(() -> new RuntimeException("Class not found"));
 
+        academicYearService.requireOpen((String) body.get("academicYear"), "Assigning teachers");
         TeacherSubjectAssignment assignment = TeacherSubjectAssignment.builder()
                 .teacher(teacher)
                 .subject(subject)
@@ -450,6 +475,7 @@ public class AdminController {
             throw new IllegalArgumentException("Term must be 1, 2 or 3");
         }
         boolean dryRun = Boolean.parseBoolean(String.valueOf(body.getOrDefault("dryRun", "false")));
+        academicYearService.requireOpen(toYear, "Copying assignments into it");
 
         if (!fromYear.matches("\\d{4}") || !toYear.matches("\\d{4}")) {
             throw new IllegalArgumentException("Academic year must be a 4-digit year, e.g. 2026");

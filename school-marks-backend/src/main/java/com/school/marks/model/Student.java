@@ -36,8 +36,24 @@ public class Student {
 
     private String parentContact;
 
+    // Kept for the existing code: always equal to (status == ACTIVE).
+    // Change it only through setStatus(), never directly.
     @Builder.Default
     private Boolean isActive = true;
+
+    // Lifecycle: ACTIVE -> LEFT (transfer/leaving) or GRADUATED (finished Grade 9).
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    @Builder.Default
+    private Status status = Status.ACTIVE;
+
+    public enum Status { ACTIVE, LEFT, GRADUATED }
+
+    /** Sets the lifecycle status and keeps isActive in step with it. */
+    public void setStatus(Status status) {
+        this.status = status;
+        this.isActive = (status == Status.ACTIVE);
+    }
 
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();

@@ -14,6 +14,7 @@ public interface ExamRepository extends JpaRepository<Exam, Long> {
     List<Exam> findByClassRoom_ClassIdAndAcademicYear(Long classId, String academicYear);
     List<Exam> findByClassRoom_ClassIdAndTermAndAcademicYear(Long classId, Integer term, String academicYear);
     List<Exam> findByClassRoom_ClassId(Long classId);
+    List<Exam> findByClassRoom_ClassIdInOrderByAcademicYearDescTermDescExamIdDesc(java.util.Collection<Long> classIds);
     List<Exam> findByClassRoom_ClassIdOrderByExamIdDesc(Long classId);
 
     // ── School-wide exam management ──

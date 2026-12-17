@@ -1,7 +1,9 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL: 'https://school-marks-system-production.up.railway.app/api',
+  // VITE_API_URL lets a local run point at a local backend (staging);
+  // without it, production as before.
+  baseURL: import.meta.env.VITE_API_URL || 'https://school-marks-system-production.up.railway.app/api',
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -96,3 +98,11 @@ export const archiveSubject      = (id)          => api.post(`/superadmin/subjec
 export const restoreSubject      = (id)          => api.post(`/superadmin/subjects/${id}/restore`);
 
 export default api;
+
+// ── Academic years & year-end promotion ──
+export const getAcademicYears    = ()             => api.get('/admin/academic-years');
+export const getPromotionPreview = ()             => api.get('/superadmin/promotion/preview');
+export const runPromotion        = (fromYear)     => api.post('/superadmin/promotion/run', { fromYear });
+export const getUndoStatus       = ()             => api.get('/superadmin/promotion/undo');
+export const undoPromotion       = (toYear)       => api.post('/superadmin/promotion/undo', { toYear });
+export const setClassTeacher     = (classId, teacherId) => api.put(`/superadmin/classes/${classId}/class-teacher`, { teacherId });
