@@ -35,6 +35,12 @@ public class AcademicYear {
     @Column(length = 100)
     private String closedBy;
 
+    // The headteacher for this year: their name prints on this year's report
+    // cards, so reprints of a past year keep the name of who led it.
+    @ManyToOne
+    @JoinColumn(name = "headteacher_id")
+    private Teacher headteacher;
+
     public enum Status { OPEN, CLOSED }
 
     public boolean isClosed() {

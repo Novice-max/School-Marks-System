@@ -15,7 +15,7 @@ export default function ActivityRow({ e, showDate = false, compact = false }) {
   const canExpand = (hasDiff && !shortDiff) || e.ip;
 
   const roleColor = e.actorRole === 'SUPERADMIN' ? th.gold
-                  : e.actorRole === 'ADMIN'      ? t.accent
+                  : e.actorRole === 'ADMIN' || e.actorRole === 'HEADTEACHER' ? t.accent
                   : t.textMuted;
 
   return (

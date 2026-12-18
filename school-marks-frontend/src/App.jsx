@@ -26,10 +26,10 @@ import AdminsPage           from './pages/superadmin/AdminsPage';
 import SubjectsManager      from './pages/superadmin/SubjectsManager';
 import SchoolYearPage       from './pages/superadmin/SchoolYearPage';
 
-const ADMIN_ROLES   = ['ADMIN', 'SUPERADMIN'];   // superadmin can do everything an admin can
-const TEACHER_ROLES = ['TEACHER'];
+const ADMIN_ROLES   = ['ADMIN', 'HEADTEACHER', 'SUPERADMIN'];   // superadmin can do everything an admin can
+const TEACHER_ROLES = ['TEACHER', 'HEADTEACHER'];                // the headteacher still teaches
 const SUPER_ROLES   = ['SUPERADMIN'];
-const ANY_ROLE      = ['TEACHER', 'ADMIN', 'SUPERADMIN'];
+const ANY_ROLE      = ['TEACHER', 'HEADTEACHER', 'ADMIN', 'SUPERADMIN'];
 
 /**
  * roles: who may open this page. Anyone else is sent to their own home.

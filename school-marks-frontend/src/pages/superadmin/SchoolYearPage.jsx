@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, GraduationCap, AlertTriangle, CheckCircle2, Lock, RotateCcw, UserRound } from 'lucide-react';
+import { ArrowRight, GraduationCap, AlertTriangle, CheckCircle2, Lock, RotateCcw, UserRound, Crown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
   getPromotionPreview, runPromotion, getUndoStatus, undoPromotion,
   getClasses, getTeachers, setClassTeacher, getAcademicYears,
+  getHeadteacher, setHeadteacher, getTeachersWithStatus,
 } from '../../api/client';
 import { useSuperTheme } from '../../components/superTheme';
 import { PageHeader, Panel, Button, Pill, Modal, Empty, useInputStyle } from '../../components/superUi';
@@ -31,14 +32,22 @@ export default function SchoolYearPage() {
   const [typed, setTyped]       = useState('');
   const [undoOpen, setUndoOpen] = useState(false);
   const [result, setResult]     = useState(null);
+  const [head, setHead]         = useState(null);       // { academicYear, teacherId?, name?, username? }
+  const [headPick, setHeadPick] = useState('');
+  const [headOpen, setHeadOpen] = useState(false);
+  const [logins, setLogins]     = useState([]);         // teachers with an active login
 
   const load = async () => {
     setLoading(true);
     try {
-      const [p, u, y, c, tc] = await Promise.all([
+      const [p, u, y, c, tc, h, ws] = await Promise.all([
         getPromotionPreview(), getUndoStatus(), getAcademicYears(), getClasses(), getTeachers(),
+        getHeadteacher(), getTeachersWithStatus(),
       ]);
       setPreview(p.data); setUndo(u.data); setYears(y.data); setClasses(c.data); setTeachers(tc.data);
+      setHead(h.data); setHeadPick(h.data.teacherId ? String(h.data.teacherId) : '');
+      setLogins(ws.data.filter(x => x.username && x.isActive !== false)
+        .sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)));
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to load the school year');
     } finally { setLoading(false); }
@@ -77,6 +86,21 @@ export default function SchoolYearPage() {
       toast.error(err.response?.data?.message || 'Undo failed — nothing was changed');
     } finally { setBusy(''); }
   };
+
+  const saveHead = async () => {
+    setBusy('head');
+    try {
+      const { data } = await setHeadteacher(headPick ? Number(headPick) : null);
+      setHead(data); setHeadOpen(false);
+      toast.success(data.name ? `${data.name} is now the headteacher` : 'Headteacher removed');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not change the headteacher');
+    } finally { setBusy(''); }
+  };
+  const pickedName = (() => {
+    const x = logins.find(l => String(l.teacherId) === headPick);
+    return x ? `${x.firstName} ${x.lastName}` : null;
+  })();
 
   const assign = async (cls, teacherId) => {
     setBusy(`ct-${cls.classId}`);
@@ -199,6 +223,42 @@ export default function SchoolYearPage() {
           </div>
         </Panel>
       )}
+
+      {/* ── Headteacher ── */}
+      <Panel title={`Headteacher · ${head?.academicYear || ''}`} style={{ marginBottom: 16 }}
+             right={head?.name
+               ? <Pill color={th.goldStrong} bg={th.goldSoft}><Crown size={12} /> {head.name}</Pill>
+               : <Pill>Not chosen</Pill>}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <select style={{ ...input, maxWidth: 340 }} value={headPick} disabled={busy === 'head'}
+                  onChange={e => setHeadPick(e.target.value)}>
+            <option value="">— No headteacher —</option>
+            {logins.map(l => (
+              <option key={l.teacherId} value={l.teacherId}>{l.firstName} {l.lastName} · {l.username}</option>
+            ))}
+          </select>
+          <Button disabled={busy === 'head' || headPick === (head?.teacherId ? String(head.teacherId) : '')}
+                  onClick={() => setHeadOpen(true)}>Save</Button>
+        </div>
+        <p style={{ margin: '10px 0 0', fontSize: 13, color: t.textMuted, lineHeight: 1.5 }}>
+          The headteacher keeps their own classes and gains the school admin area (assignments, exams,
+          teacher profiles, reports) on their next sign-in. Their name prints beside “Head Teacher's signature”
+          on this year's report cards. The activity log stays yours only.
+        </p>
+      </Panel>
+
+      <Modal open={headOpen} onClose={() => busy !== 'head' && setHeadOpen(false)}
+             title={pickedName ? `Make ${pickedName} headteacher?` : 'Remove the headteacher?'} width={460}>
+        <p style={{ margin: 0, fontSize: 14, color: t.textMuted, lineHeight: 1.5 }}>
+          {pickedName
+            ? <>Their login gains admin powers.{head?.name ? <> <b style={{ color: t.text }}>{head.name}</b> goes back to a normal teacher.</> : null}</>
+            : <>{head?.name} goes back to a normal teacher and no name prints on report cards.</>}
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
+          <Button variant="ghost" disabled={busy === 'head'} onClick={() => setHeadOpen(false)}>Cancel</Button>
+          <Button disabled={busy === 'head'} onClick={saveHead}>{busy === 'head' ? 'Saving…' : 'Confirm'}</Button>
+        </div>
+      </Modal>
 
       {/* ── Class teachers ── */}
       <Panel title={`Class teachers · ${current ? current.academicYear : ''}`} pad={0}

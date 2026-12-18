@@ -40,6 +40,7 @@ public class ReportService {
     private final ExamRepository examRepository;
     private final StudentRepository studentRepository;
     private final EnrollmentService enrollmentService;
+    private final com.school.marks.repository.AcademicYearRepository academicYearRepository;
     private final ClassRoomRepository classRoomRepository;
     private final SubjectRepository subjectRepository;
 
@@ -372,7 +373,7 @@ public class ReportService {
                 .add(new Text("FACILITATOR'S COMMENT:  ").setFont(bold).setFontSize(9f))
                 .add(new Text(generateFacilitatorComment(student.getFirstName(), alvl, gl)).setFont(boldItalic).setFontSize(9f))
                 .setMarginTop(8));
-        buildSignatures(doc, bold, regular, st);
+        buildSignatures(doc, bold, regular, st, exam.getClassRoom());
         doc.close(); return baos.toByteArray();
     }
 
@@ -492,7 +493,7 @@ public class ReportService {
                 .add(new Text(generateFacilitatorComment(student.getFirstName(), aC>0?getGrade(oAvg):"ME1", gl)).setFont(boldItalic).setFontSize(snapFont + 1f))
                 .setMarginTop(p2Mrg));
         buildCoreCompetencies(doc, bold, regular, snapFont, cellPad, p2Mrg);
-        buildSignatures(doc, bold, regular, sTotal);
+        buildSignatures(doc, bold, regular, sTotal, classRoom);
         doc.close(); return baos.toByteArray();
     }
 
@@ -649,7 +650,7 @@ public class ReportService {
                     .add(new Text(generateFacilitatorComment(student.getFirstName(), aC>0?getGrade(oAvg):"ME1", gl)).setFont(boldItalic).setFontSize(snapFont + 1f))
                     .setMarginTop(p2Mrg));
             buildCoreCompetencies(doc, bold, regular, snapFont, cellPad, p2Mrg);
-            buildSignatures(doc, bold, regular, sTotal);
+            buildSignatures(doc, bold, regular, sTotal, classRoom);
             count++;
         }
         if (count==0) throw new RuntimeException("No report cards could be generated \u2014 ensure marks are entered");
@@ -810,8 +811,16 @@ public class ReportService {
     // ══════════════════════════════════════════════════════════════
     //  SIGNATURES — dynamic height based on subject count
     // ══════════════════════════════════════════════════════════════
-    private void buildSignatures(Document doc, PdfFont bold, PdfFont regular, int sTotal) {
+    private void buildSignatures(Document doc, PdfFont bold, PdfFont regular, int sTotal, ClassRoom cls) {
         float spacerPt = p2SigH(sTotal) >= 44f ? 14f : p2SigH(sTotal) >= 36f ? 10f : 6f;
+        // Names go where the blank spacer line was, at a size no taller than it,
+        // so the block never grows and the 2-page limit is untouched.
+        String head = cls == null ? null : academicYearRepository.findById(cls.getAcademicYear())
+                .map(y -> y.getHeadteacher() != null ? y.getHeadteacher().getFullName() : null).orElse(null);
+        String classT = cls != null && cls.getClassTeacher() != null ? cls.getClassTeacher().getFullName() : null;
+        String[] names = { head, classT, null };
+        float nameSize = Math.min(spacerPt, 8f);
+        int i = 0;
         Table t = new Table(UnitValue.createPercentArray(new float[]{38, 38, 24}))
                 .setWidth(UnitValue.createPercentValue(100)).setMarginTop(8)
                 .setKeepTogether(true);
@@ -821,9 +830,15 @@ public class ReportService {
             {"DATE:", "____________________"}
         };
         for (String[] sig : sigs) {
+            String name = names[i++];
+            // Same fixed-height row in all three columns (name or blank), so the
+            // signature lines stay level whichever names are set.
+            Paragraph middle = new Paragraph(name == null ? " " : name)
+                    .setFont(regular).setFontSize(nameSize)
+                    .setHeight(spacerPt * 1.16f).setMarginTop(0).setMarginBottom(0);
             t.addCell(new Cell()
                 .add(new Paragraph(sig[0]).setFont(bold).setFontSize(7.5f))
-                .add(new Paragraph(" ").setFontSize(spacerPt))
+                .add(middle)
                 .add(new Paragraph(sig[1]).setFont(regular).setFontSize(10))
                 .setBorder(Border.NO_BORDER)
                 .setPaddingRight(10).setPaddingBottom(2));
