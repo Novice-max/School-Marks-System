@@ -60,6 +60,7 @@ class PromotionIntegrationTest {
     @Autowired UserRepository userRepo;
     @Autowired TeacherRepository teacherRepo;
     @Autowired com.school.marks.controller.PromotionController promotionController;
+    @Autowired StaffService staff;
     @Autowired com.school.marks.controller.AdminController adminController;
 
     Map<Integer, ClassRoom> c2026 = new HashMap<>();
@@ -293,39 +294,37 @@ class PromotionIntegrationTest {
     void onlyOneHeadteacherAtATime() {
         User a = teacherLogin("Mary", "Wanjiru", "mwanjiru");
         User b = teacherLogin("Peter", "Kimani", "pkimani");
-        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
+        staff.setHeadteacher("2026", 1, a.getTeacher().getTeacherId());
         assertEquals(User.Role.HEADTEACHER, userRepo.findById(a.getUserId()).orElseThrow().getRole());
 
-        promotionController.setHeadteacher(Map.of("teacherId", b.getTeacher().getTeacherId()));
+        staff.setHeadteacher(years.currentYear(), 1, b.getTeacher().getTeacherId());
         assertEquals(User.Role.TEACHER, userRepo.findById(a.getUserId()).orElseThrow().getRole());
         assertEquals(User.Role.HEADTEACHER, userRepo.findById(b.getUserId()).orElseThrow().getRole());
-        assertEquals(b.getTeacher().getTeacherId(),
-                yearRepo.findById("2026").orElseThrow().getHeadteacher().getTeacherId());
+        assertEquals(b.getTeacher().getTeacherId(), staff.headteacher("2026", 3).orElseThrow().getTeacherId());
 
-        Map<String, Long> none = new HashMap<>(); none.put("teacherId", null);
-        promotionController.setHeadteacher(none);
+        staff.setHeadteacher("2026", 1, null);
         assertEquals(User.Role.TEACHER, userRepo.findById(b.getUserId()).orElseThrow().getRole());
-        assertNull(yearRepo.findById("2026").orElseThrow().getHeadteacher());
+        assertTrue(staff.headteacher("2026", 3).isEmpty());
     }
 
     @Test
     void headteacherCannotBeDeactivatedFromTheAdminArea() {
         User a = teacherLogin("Mary", "Wanjiru", "mwanjiru");
-        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
+        staff.setHeadteacher("2026", 1, a.getTeacher().getTeacherId());
         assertThrows(IllegalArgumentException.class, () -> adminController.deactivateTeacher(a.getTeacher().getTeacherId()));
     }
 
     @Test
     void headteacherCarriesIntoTheNewYearAndOldYearKeepsTheirName() {
         User a = teacherLogin("Mary", "Wanjiru", "mwanjiru");
-        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
+        staff.setHeadteacher("2026", 1, a.getTeacher().getTeacherId());
         promotion.run("2026", "edu");
-        assertEquals(a.getTeacher().getTeacherId(), yearRepo.findById("2027").orElseThrow().getHeadteacher().getTeacherId());
+        assertEquals(a.getTeacher().getTeacherId(), staff.headteacher("2027", 1).orElseThrow().getTeacherId());
 
         // A new head for 2027 does not rewrite 2026
         User b = teacherLogin("Peter", "Kimani", "pkimani");
-        promotionController.setHeadteacher(Map.of("teacherId", b.getTeacher().getTeacherId()));
-        assertEquals(a.getTeacher().getTeacherId(), yearRepo.findById("2026").orElseThrow().getHeadteacher().getTeacherId());
+        staff.setHeadteacher(years.currentYear(), 1, b.getTeacher().getTeacherId());
+        assertEquals(a.getTeacher().getTeacherId(), staff.headteacher("2026", 3).orElseThrow().getTeacherId());
     }
 
     @Test
@@ -334,10 +333,8 @@ class PromotionIntegrationTest {
         int without = pages(reports.generateAllTermReportsPdf(g4, 3, "2026"));
 
         User a = teacherLogin("Wanjiku Mary-Elizabeth", "Kariuki-Ndung'u", "mkariuki");
-        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
-        ClassRoom c = classRepo.findById(g4).orElseThrow();
-        c.setClassTeacher(teacherRepo.save(Teacher.builder().firstName("Christopher Alexander").lastName("Omondi-Otieno").build()));
-        classRepo.save(c);
+        staff.setHeadteacher("2026", 1, a.getTeacher().getTeacherId());
+        staff.setClassTeacher(g4, 1, teacherRepo.save(Teacher.builder().firstName("Christopher Alexander").lastName("Omondi-Otieno").build()).getTeacherId());
 
         int with = pages(reports.generateAllTermReportsPdf(g4, 3, "2026"));
         assertEquals(without, with, "long names must not push report cards onto extra pages");
@@ -360,18 +357,16 @@ class PromotionIntegrationTest {
         assertEquals(2 * kids.size(), pages(plain), "2 pages per student without names");
 
         User a = teacherLogin("Wanjiku Mary-Elizabeth", "Kariuki-Ndungu", "mkariuki");
-        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
-        ClassRoom c = classRepo.findById(g7.getClassId()).orElseThrow();
-        c.setClassTeacher(teacherRepo.save(Teacher.builder().firstName("Christopher Alexander").lastName("Omondi-Otieno").build()));
-        classRepo.save(c);
+        staff.setHeadteacher("2026", 1, a.getTeacher().getTeacherId());
+        staff.setClassTeacher(g7.getClassId(), 1, teacherRepo.save(Teacher.builder().firstName("Christopher Alexander").lastName("Omondi-Otieno").build()).getTeacherId());
 
         byte[] named = reports.generateAllTermReportsPdf(g7.getClassId(), 3, "2026");
         assertEquals(2 * kids.size(), pages(named), "2 pages per student with names");
         try (var d = new com.itextpdf.kernel.pdf.PdfDocument(
                 new com.itextpdf.kernel.pdf.PdfReader(new java.io.ByteArrayInputStream(named)))) {
             String p2 = com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor.getTextFromPage(d.getPage(2));
-            assertTrue(p2.contains("Wanjiku Mary-Elizabeth Kariuki-Ndungu"), "head's name on page 2");
-            assertTrue(p2.contains("Christopher Alexander Omondi-Otieno"), "class teacher's name on page 2");
+            assertTrue(p2.contains("Tr. Wanjiku Mary-Elizabeth Kariuki-Ndungu"), "head's name on page 2");
+            assertTrue(p2.contains("Tr. Christopher Alexander Omondi-Otieno"), "class teacher's name on page 2");
         }
         // single-student card too
         assertEquals(2, pages(reports.generateTermReportPdf(kids.get(0).getStudentId(), g7.getClassId(), 3, "2026")));
@@ -407,13 +402,12 @@ class PromotionIntegrationTest {
                             .score(new BigDecimal(30 + j * 4)).grade("ME2").gradePoints(3).build());
                 }
             }
-            promotionController.setHeadteacher(new HashMap<>(Map.of("teacherId", a.getTeacher().getTeacherId())));
+            staff.setHeadteacher("2026", 1, a.getTeacher().getTeacherId());
             int named = pages(reports.generateAllTermReportsPdf(c.getClassId(), 3, "2026"));
-            c.setClassTeacher(ct); classRepo.save(c);
+            staff.setClassTeacher(c.getClassId(), 1, ct.getTeacherId());
             int both = pages(reports.generateAllTermReportsPdf(c.getClassId(), 3, "2026"));
-            Map<String, Long> none = new HashMap<>(); none.put("teacherId", null);
-            promotionController.setHeadteacher(none);
-            c.setClassTeacher(null); classRepo.save(c);
+            staff.setHeadteacher("2026", 1, null);
+            staff.setClassTeacher(c.getClassId(), 1, null);
             int plain = pages(reports.generateAllTermReportsPdf(c.getClassId(), 3, "2026"));
             int single = pages(reports.generateTermReportPdf(kids.get(0).getStudentId(), c.getClassId(), 3, "2026"));
             report.append(n).append(" subjects: plain=").append(plain).append(" head=").append(named)
@@ -421,5 +415,54 @@ class PromotionIntegrationTest {
             if (plain != 4 || named != 4 || both != 4 || single != 2) fail("Not 2 pages per card:\n" + report);
         }
         System.out.println(report);
+    }
+
+    // ── Per-term history ─────────────────────────────────────────
+
+    private String page2(byte[] pdf) throws Exception {
+        try (var d = new com.itextpdf.kernel.pdf.PdfDocument(
+                new com.itextpdf.kernel.pdf.PdfReader(new java.io.ByteArrayInputStream(pdf)))) {
+            return com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor.getTextFromPage(d.getPage(2));
+        }
+    }
+
+    @Test
+    void replacingStaffMidYearKeepsEarlierTermsNames() throws Exception {
+        Long g4 = c2026.get(4).getClassId();
+        Subject maths = subjectRepo.findAll().get(0);
+        Student kid = studentRepo.findAll().stream()
+                .filter(x -> x.getClassRoom().getClassId().equals(g4) && x.getStatus() == Student.Status.ACTIVE)
+                .findFirst().orElseThrow();
+        for (int term : new int[]{1, 2}) {
+            Exam e = examRepo.save(Exam.builder().examName("End Term").term(term).academicYear("2026").classRoom(c2026.get(4)).build());
+            markRepo.save(Mark.builder().student(kid).subject(maths).exam(e).score(new BigDecimal("70")).grade("ME1").gradePoints(3).build());
+        }
+        User oldHead = teacherLogin("Alice", "Old", "aold");
+        User newHead = teacherLogin("Beatrice", "New", "bnew");
+        Teacher x = teacherRepo.save(Teacher.builder().firstName("Xavier").lastName("First").build());
+        Teacher y = teacherRepo.save(Teacher.builder().firstName("Yvonne").lastName("Second").build());
+
+        staff.setHeadteacher("2026", 1, oldHead.getTeacher().getTeacherId());   // T1-T3
+        staff.setClassTeacher(g4, 1, x.getTeacherId());                         // T1-T3
+        // Both leave after Term 1
+        staff.setHeadteacher("2026", 2, newHead.getTeacher().getTeacherId());
+        staff.setClassTeacher(g4, 2, y.getTeacherId());
+
+        String t1 = page2(reports.generateTermReportPdf(kid.getStudentId(), g4, 1, "2026"));
+        String t2 = page2(reports.generateTermReportPdf(kid.getStudentId(), g4, 2, "2026"));
+        assertTrue(t1.contains("Tr. Alice Old") && t1.contains("Tr. Xavier First"), "Term 1 keeps Term 1's names: " + t1);
+        assertTrue(t2.contains("Tr. Beatrice New") && t2.contains("Tr. Yvonne Second"), "Term 2 shows the new names");
+        assertFalse(t1.contains("Beatrice") || t1.contains("Yvonne"));
+
+        // Only the current head holds the login role
+        assertEquals(User.Role.TEACHER, userRepo.findById(oldHead.getUserId()).orElseThrow().getRole());
+        assertEquals(User.Role.HEADTEACHER, userRepo.findById(newHead.getUserId()).orElseThrow().getRole());
+
+        // Changing Term 3 only touches Term 3
+        Teacher z = teacherRepo.save(Teacher.builder().firstName("Zawadi").lastName("Third").build());
+        staff.setClassTeacher(g4, 3, z.getTeacherId());
+        assertEquals(y.getTeacherId(), staff.classTeacher(g4, 2).orElseThrow().getTeacherId());
+        assertEquals(z.getTeacherId(), staff.classTeacher(g4, 3).orElseThrow().getTeacherId());
+        assertEquals(x.getTeacherId(), staff.classTeacher(g4, 1).orElseThrow().getTeacherId());
     }
 }
