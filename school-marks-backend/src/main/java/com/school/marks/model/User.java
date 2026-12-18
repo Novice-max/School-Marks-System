@@ -54,7 +54,12 @@ public class User {
         return role == Role.SUPERADMIN ? "Super Admin" : "Administrator";
     }
 
+    /**
+     * HEADTEACHER = a teacher's own login with admin powers added
+     * (assignments, exams, teacher profiles, reports). Exactly one at a time,
+     * chosen by the superadmin. Never sees the audit log.
+     */
     public enum Role {
-        SUPERADMIN, ADMIN, TEACHER
+        SUPERADMIN, ADMIN, HEADTEACHER, TEACHER
     }
 }

@@ -58,6 +58,9 @@ class PromotionIntegrationTest {
     @Autowired ExamRepository examRepo;
     @Autowired MarkRepository markRepo;
     @Autowired UserRepository userRepo;
+    @Autowired TeacherRepository teacherRepo;
+    @Autowired com.school.marks.controller.PromotionController promotionController;
+    @Autowired com.school.marks.controller.AdminController adminController;
 
     Map<Integer, ClassRoom> c2026 = new HashMap<>();
     Exam grade4Exam;
@@ -270,5 +273,73 @@ class PromotionIntegrationTest {
         promotion.run("2026", "edu");
         Student g9 = studentRepo.findById(grade9.getStudentId()).orElseThrow();
         assertThrows(IllegalArgumentException.class, () -> enrollments.reactivate(g9, "2027"));
+    }
+
+    // ── Headteacher (A1.5) ────────────────────────────────────────
+
+    private User teacherLogin(String first, String last, String username) {
+        Teacher t = teacherRepo.save(Teacher.builder().firstName(first).lastName(last).build());
+        return userRepo.save(User.builder().username(username).passwordHash("x").role(User.Role.TEACHER).teacher(t).build());
+    }
+
+    private int pages(byte[] pdf) throws Exception {
+        try (var d = new com.itextpdf.kernel.pdf.PdfDocument(
+                new com.itextpdf.kernel.pdf.PdfReader(new java.io.ByteArrayInputStream(pdf)))) {
+            return d.getNumberOfPages();
+        }
+    }
+
+    @Test
+    void onlyOneHeadteacherAtATime() {
+        User a = teacherLogin("Mary", "Wanjiru", "mwanjiru");
+        User b = teacherLogin("Peter", "Kimani", "pkimani");
+        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
+        assertEquals(User.Role.HEADTEACHER, userRepo.findById(a.getUserId()).orElseThrow().getRole());
+
+        promotionController.setHeadteacher(Map.of("teacherId", b.getTeacher().getTeacherId()));
+        assertEquals(User.Role.TEACHER, userRepo.findById(a.getUserId()).orElseThrow().getRole());
+        assertEquals(User.Role.HEADTEACHER, userRepo.findById(b.getUserId()).orElseThrow().getRole());
+        assertEquals(b.getTeacher().getTeacherId(),
+                yearRepo.findById("2026").orElseThrow().getHeadteacher().getTeacherId());
+
+        Map<String, Long> none = new HashMap<>(); none.put("teacherId", null);
+        promotionController.setHeadteacher(none);
+        assertEquals(User.Role.TEACHER, userRepo.findById(b.getUserId()).orElseThrow().getRole());
+        assertNull(yearRepo.findById("2026").orElseThrow().getHeadteacher());
+    }
+
+    @Test
+    void headteacherCannotBeDeactivatedFromTheAdminArea() {
+        User a = teacherLogin("Mary", "Wanjiru", "mwanjiru");
+        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
+        assertThrows(IllegalArgumentException.class, () -> adminController.deactivateTeacher(a.getTeacher().getTeacherId()));
+    }
+
+    @Test
+    void headteacherCarriesIntoTheNewYearAndOldYearKeepsTheirName() {
+        User a = teacherLogin("Mary", "Wanjiru", "mwanjiru");
+        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
+        promotion.run("2026", "edu");
+        assertEquals(a.getTeacher().getTeacherId(), yearRepo.findById("2027").orElseThrow().getHeadteacher().getTeacherId());
+
+        // A new head for 2027 does not rewrite 2026
+        User b = teacherLogin("Peter", "Kimani", "pkimani");
+        promotionController.setHeadteacher(Map.of("teacherId", b.getTeacher().getTeacherId()));
+        assertEquals(a.getTeacher().getTeacherId(), yearRepo.findById("2026").orElseThrow().getHeadteacher().getTeacherId());
+    }
+
+    @Test
+    void namesOnReportCardsNeverAddPages() throws Exception {
+        Long g4 = c2026.get(4).getClassId();
+        int without = pages(reports.generateAllTermReportsPdf(g4, 3, "2026"));
+
+        User a = teacherLogin("Wanjiku Mary-Elizabeth", "Kariuki-Ndung'u", "mkariuki");
+        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
+        ClassRoom c = classRepo.findById(g4).orElseThrow();
+        c.setClassTeacher(teacherRepo.save(Teacher.builder().firstName("Christopher Alexander").lastName("Omondi-Otieno").build()));
+        classRepo.save(c);
+
+        int with = pages(reports.generateAllTermReportsPdf(g4, 3, "2026"));
+        assertEquals(without, with, "long names must not push report cards onto extra pages");
     }
 }

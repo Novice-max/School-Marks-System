@@ -179,7 +179,7 @@ export default function AdminDashboard() {
   const barOptions = { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top', labels: { color: chartText, boxWidth: 12, padding: 16, font: { size: 12 } } }, tooltip: { mode: 'index', intersect: false } }, scales: { x: { ticks: { color: chartText, font: { size: 10 }, maxRotation: 45, minRotation: 0 }, grid: { display: false } }, y: { min: 0, max: 100, ticks: { color: chartText, stepSize: 20 }, grid: { color: gridColor } } } };
   const pieOptions = { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: chartText, boxWidth: 10, padding: 8, font: { size: 11 } } } } };
 
-  const classLabel = c => { const gl = c.gradeLevel; const name = gl === -1 ? 'PP1' : gl === 0 ? 'PP2' : `Grade ${gl}`; return `${name} — ${c.academicYear}`; };
+  const classLabel = c => { const gl = c.gradeLevel; const name = gl === -2 ? 'Playgroup' : gl === -1 ? 'PP1' : gl === 0 ? 'PP2' : `Grade ${gl}`; return `${name} — ${c.academicYear}`; };
 
   if (loading) return <div style={{ padding: 40, color: tokens.subtext }}>Loading dashboard...</div>;
 

@@ -173,6 +173,7 @@ public class PromotionService {
         current.setClosedBy(username);
         yearRepository.saveAndFlush(current);
         next.setIsCurrent(true);
+        if (next.getHeadteacher() == null) next.setHeadteacher(current.getHeadteacher()); // same head carries on
         yearRepository.saveAndFlush(next);
 
         auditService.record(AuditService.STUDENTS, "PROMOTION", "academic_years", null,

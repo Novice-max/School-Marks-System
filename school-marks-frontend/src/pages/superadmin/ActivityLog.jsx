@@ -147,6 +147,7 @@ export default function ActivityLog() {
             <option value="">All roles</option>
             <option value="TEACHER">Teachers</option>
             <option value="ADMIN">Admins</option>
+            <option value="HEADTEACHER">Headteacher</option>
             <option value="SUPERADMIN">Superadmin</option>
           </select>
           <input style={input} type="date" value={filters.from || ''} max={filters.to || undefined}

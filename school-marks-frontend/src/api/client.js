@@ -106,3 +106,6 @@ export const runPromotion        = (fromYear)     => api.post('/superadmin/promo
 export const getUndoStatus       = ()             => api.get('/superadmin/promotion/undo');
 export const undoPromotion       = (toYear)       => api.post('/superadmin/promotion/undo', { toYear });
 export const setClassTeacher     = (classId, teacherId) => api.put(`/superadmin/classes/${classId}/class-teacher`, { teacherId });
+export const getHeadteacher      = ()             => api.get('/superadmin/headteacher');
+export const setHeadteacher      = (teacherId)    => api.put('/superadmin/headteacher', { teacherId });
+export const getTeachersWithStatus = ()           => api.get('/admin/teachers/with-status');

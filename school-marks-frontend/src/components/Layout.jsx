@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { isAdminLike, isSuperAdmin } from '../utils/roles';
+import { isAdminLike, isSuperAdmin, isHeadteacher, roleLabel } from '../utils/roles';
 
 /* ─── nav definitions ─── */
 const adminLinks = [
@@ -19,6 +19,15 @@ const teacherLinks = [
   { to: '/teacher',           icon: '📊', label: 'Dashboard',   end: true },
   { to: '/teacher/marks',     icon: '✏️', label: 'Enter Marks'           },
   { to: '/teacher/analytics', icon: '📈', label: 'My Analytics'         },
+];
+
+// The headteacher gets the school admin menu plus their own classes
+const headteacherLinks = [
+  ...adminLinks,
+  { section: 'My classes' },
+  { to: '/teacher',           icon: '🧑‍🏫', label: 'My Dashboard', end: true },
+  { to: '/teacher/marks',     icon: '✏️', label: 'Enter Marks'           },
+  { to: '/teacher/analytics', icon: '📈', label: 'My Analytics'          },
 ];
 
 // Shown at the top of the admin menu for the superadmin only
@@ -97,8 +106,9 @@ export default function Layout({ children }) {
   const { tokens, isDark, toggleTheme } = useTheme();
   const navigate                = useNavigate();
   const location                = useLocation();
-  const links                   = isSuperAdmin(user) ? [controlRoomLink, ...adminLinks]
-                                : isAdminLike(user)  ? adminLinks
+  const links                   = isSuperAdmin(user)  ? [controlRoomLink, ...adminLinks]
+                                : isHeadteacher(user) ? headteacherLinks
+                                : isAdminLike(user)   ? adminLinks
                                 : teacherLinks;
 
   /* ─── sidebar state ─── */
@@ -515,13 +525,17 @@ export default function Layout({ children }) {
           </div>
           <div style={S.userInfo}>
             <div style={S.userName}>{user?.fullName}</div>
-            <div style={S.userRole}>{user?.role}</div>
+            <div style={S.userRole}>{roleLabel(user?.role)}</div>
           </div>
         </div>
 
         {/* Nav links */}
         <nav style={S.nav}>
-          {links.map(link => (
+          {links.map(link => link.section ? (
+            (collapsed && !isMobile) ? <div key={link.section} style={{ height: 1, background: tokens.border, margin: '8px 10px' }} />
+                      : <div key={link.section} style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em',
+                          textTransform: 'uppercase', color: tokens.textFaint, padding: '14px 12px 6px' }}>{link.section}</div>
+          ) : (
             <NavLink
               key={link.to}
               to={link.to}

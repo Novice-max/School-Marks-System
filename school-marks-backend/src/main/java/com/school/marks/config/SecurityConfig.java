@@ -39,6 +39,7 @@ import org.springframework.security.config.Customizer;
 public class SecurityConfig {
 
     private static final String SUPERADMIN = "SUPERADMIN";
+    private static final String HEADTEACHER = "HEADTEACHER";
     private static final String ADMIN      = "ADMIN";
     private static final String TEACHER    = "TEACHER";
 
@@ -62,9 +63,9 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/login", "/actuator/health").permitAll()
                 .requestMatchers("/api/superadmin/**").hasAuthority(SUPERADMIN)
-                .requestMatchers("/api/admin/**").hasAnyAuthority(ADMIN, SUPERADMIN)
-                .requestMatchers("/api/reports/**").hasAnyAuthority(ADMIN, SUPERADMIN)
-                .requestMatchers("/api/teacher/**").hasAnyAuthority(TEACHER, ADMIN, SUPERADMIN)
+                .requestMatchers("/api/admin/**").hasAnyAuthority(ADMIN, HEADTEACHER, SUPERADMIN)
+                .requestMatchers("/api/reports/**").hasAnyAuthority(ADMIN, HEADTEACHER, SUPERADMIN)
+                .requestMatchers("/api/teacher/**").hasAnyAuthority(TEACHER, HEADTEACHER, ADMIN, SUPERADMIN)
                 .anyRequest().authenticated()
             )
             .exceptionHandling(ex -> ex

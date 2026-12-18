@@ -94,6 +94,9 @@ public class AdminController {
     public ResponseEntity<String> deactivateTeacher(@PathVariable Long teacherId) {
         User user = userRepository.findByTeacher_TeacherId(teacherId)
                 .orElseThrow(() -> new RuntimeException("User account not found"));
+        if (user.getRole() == User.Role.HEADTEACHER)
+            throw new IllegalArgumentException(user.getDisplayName()
+                    + " is the headteacher. Change the headteacher in the Control Room first.");
         user.setIsActive(false);
         userRepository.save(user);
         audit.record(AuditService.TEACHERS, "DEACTIVATE", "users", user.getUserId(),

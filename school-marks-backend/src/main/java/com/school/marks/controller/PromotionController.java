@@ -29,6 +29,8 @@ public class PromotionController {
     private final ClassRoomRepository classRoomRepository;
     private final TeacherRepository teacherRepository;
     private final AuditService audit;
+    private final com.school.marks.repository.UserRepository userRepository;
+    private final com.school.marks.repository.AcademicYearRepository yearRepository;
 
     @GetMapping("/promotion/preview")
     public ResponseEntity<PromotionService.Preview> preview() {
@@ -58,6 +60,65 @@ public class PromotionController {
         } catch (IllegalStateException e) {
             return ResponseEntity.status(409).body(Map.of("message", e.getMessage()));
         }
+    }
+
+    // ── Headteacher ───────────────────────────────────────────────
+
+    /** The current year's headteacher, or {} if none. */
+    @GetMapping("/headteacher")
+    public ResponseEntity<Map<String, Object>> getHeadteacher() {
+        var year = yearRepository.findByIsCurrentTrue()
+                .orElseThrow(() -> new NoSuchElementException("No current academic year"));
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("academicYear", year.getAcademicYear());
+        if (year.getHeadteacher() != null) {
+            m.put("teacherId", year.getHeadteacher().getTeacherId());
+            m.put("name", year.getHeadteacher().getFullName());
+            userRepository.findByTeacher_TeacherId(year.getHeadteacher().getTeacherId())
+                    .ifPresent(u -> m.put("username", u.getUsername()));
+        }
+        return ResponseEntity.ok(m);
+    }
+
+    /**
+     * Body: {"teacherId": 12} makes that teacher the headteacher (their own login
+     * gains admin powers); the previous one goes back to a normal teacher.
+     * {"teacherId": null} removes the headteacher. Takes effect on their next request;
+     * they see the new menu after signing in again.
+     */
+    @PutMapping("/headteacher")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> setHeadteacher(@RequestBody Map<String, Long> body) {
+        var year = yearRepository.findByIsCurrentTrue()
+                .orElseThrow(() -> new NoSuchElementException("No current academic year"));
+        Long teacherId = body.get("teacherId");
+        String before = year.getHeadteacher() != null ? year.getHeadteacher().getFullName() : null;
+
+        com.school.marks.model.User target = null;
+        if (teacherId != null) {
+            target = userRepository.findByTeacher_TeacherId(teacherId)
+                    .orElseThrow(() -> new IllegalArgumentException("This teacher has no login account."));
+            if (!Boolean.TRUE.equals(target.getIsActive()))
+                throw new IllegalArgumentException(target.getDisplayName() + " is deactivated. Reactivate them first.");
+        }
+        // Only one headteacher at a time
+        for (var u : userRepository.findByRoleOrderByUsernameAsc(com.school.marks.model.User.Role.HEADTEACHER)) {
+            if (target == null || !u.getUserId().equals(target.getUserId())) {
+                u.setRole(com.school.marks.model.User.Role.TEACHER);
+                userRepository.save(u);
+            }
+        }
+        if (target != null) {
+            target.setRole(com.school.marks.model.User.Role.HEADTEACHER);
+            userRepository.save(target);
+        }
+        year.setHeadteacher(target != null ? target.getTeacher() : null);
+        yearRepository.save(year);
+
+        audit.record(AuditService.ADMINS, "HEADTEACHER", "users", target != null ? target.getUserId() : null,
+                "Headteacher for " + year.getAcademicYear(), before,
+                target != null ? target.getDisplayName() : null);
+        return getHeadteacher();
     }
 
     /** Body: {"teacherId": 12} to assign, {"teacherId": null} to clear. */
