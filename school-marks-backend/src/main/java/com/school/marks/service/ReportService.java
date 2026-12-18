@@ -76,10 +76,12 @@ public class ReportService {
     // ─── Page 2 density helpers ───
     // Scales all spacing on page 2 by subject count so it always fits in 2 pages.
     // ≤5 subjects → comfortable  |  6–7 → medium  |  8+ → compact
-    private float p2CellPad(int n) { return n >= 8 ? 3f : n >= 6 ? 4f : 5f; }
-    private float p2BarH(int n)    { return n >= 8 ? 6f : n >= 6 ? 7f : 9f; }
-    private float p2StatPad(int n) { return n >= 8 ? 3f : n >= 6 ? 4f : 6f; }
-    private float p2Margin(int n)  { return n >= 8 ? 5f : n >= 6 ? 7f : 10f; }
+    // 12+ and 14+ subjects get tighter tiers so the signature block still fits on page 2.
+    // 11 and below are unchanged.
+    private float p2CellPad(int n) { return n >= 14 ? 1f : n >= 12 ? 1.5f : n >= 8 ? 3f : n >= 6 ? 4f : 5f; }
+    private float p2BarH(int n)    { return n >= 14 ? 3.5f : n >= 12 ? 4.5f : n >= 8 ? 6f : n >= 6 ? 7f : 9f; }
+    private float p2StatPad(int n) { return n >= 14 ? 1f : n >= 12 ? 1.5f : n >= 8 ? 3f : n >= 6 ? 4f : 6f; }
+    private float p2Margin(int n)  { return n >= 14 ? 2f : n >= 12 ? 3f : n >= 8 ? 5f : n >= 6 ? 7f : 10f; }
     private float p2SigH(int n)    { return n >= 8 ? 30f : n >= 6 ? 36f : 44f; }
 
     // ══════════════════════════════════════════════════════════════
@@ -811,39 +813,64 @@ public class ReportService {
     // ══════════════════════════════════════════════════════════════
     //  SIGNATURES — dynamic height based on subject count
     // ══════════════════════════════════════════════════════════════
+    /** Largest signing gap between a printed name and its line (~1.3 cm). */
+    private static final float SIG_GAP_MAX = 36f;
+    /** Kept free at the bottom of page 2 so rounding can never push the block over. */
+    private static final float SIG_SAFETY = 6f;
+
+    /**
+     * Signature block at the bottom of page 2: label, printed name, signing gap, line.
+     * The signing gap is sized from the space actually left on the page (measured,
+     * not guessed), so sparse classes get a generous gap and dense classes still
+     * fit on page 2.
+     */
     private void buildSignatures(Document doc, PdfFont bold, PdfFont regular, int sTotal, ClassRoom cls) {
-        float spacerPt = p2SigH(sTotal) >= 44f ? 14f : p2SigH(sTotal) >= 36f ? 10f : 6f;
-        // Names go where the blank spacer line was, at a size no taller than it,
-        // so the block never grows and the 2-page limit is untouched.
         String head = cls == null ? null : academicYearRepository.findById(cls.getAcademicYear())
                 .map(y -> y.getHeadteacher() != null ? y.getHeadteacher().getFullName() : null).orElse(null);
         String classT = cls != null && cls.getClassTeacher() != null ? cls.getClassTeacher().getFullName() : null;
+
+        // 1. Height of the block with no gap at all
+        float width = doc.getPdfDocument().getDefaultPageSize().getWidth() - doc.getLeftMargin() - doc.getRightMargin();
+        float base = measure(doc, signatureTable(bold, regular, head, classT, 0f), width);
+
+        // 2. Space left on this page
+        float remaining = doc.getRenderer().getCurrentArea() != null
+                ? doc.getRenderer().getCurrentArea().getBBox().getHeight() : 0f;
+
+        // 3. Give the gap whatever is left, capped
+        float gap = Math.max(0f, Math.min(SIG_GAP_MAX, remaining - base - SIG_SAFETY));
+        doc.add(signatureTable(bold, regular, head, classT, gap));
+    }
+
+    private Table signatureTable(PdfFont bold, PdfFont regular, String head, String classT, float gap) {
         String[] names = { head, classT, null };
-        float nameSize = Math.min(spacerPt, 8f);
-        int i = 0;
-        Table t = new Table(UnitValue.createPercentArray(new float[]{38, 38, 24}))
-                .setWidth(UnitValue.createPercentValue(100)).setMarginTop(8)
-                .setKeepTogether(true);
         String[][] sigs = {
             {"HEAD TEACHER'S SIGNATURE:", "________________________________"},
             {"CLASS TEACHER'S SIGNATURE:", "____________________________"},
             {"DATE:", "____________________"}
         };
-        for (String[] sig : sigs) {
-            String name = names[i++];
-            // Same fixed-height row in all three columns (name or blank), so the
-            // signature lines stay level whichever names are set.
-            Paragraph middle = new Paragraph(name == null ? " " : name)
-                    .setFont(regular).setFontSize(nameSize)
-                    .setHeight(spacerPt * 1.16f).setMarginTop(0).setMarginBottom(0);
+        Table t = new Table(UnitValue.createPercentArray(new float[]{38, 38, 24}))
+                .setWidth(UnitValue.createPercentValue(100)).setMarginTop(8)
+                .setKeepTogether(true);
+        for (int i = 0; i < 3; i++) {
+            // Same three paragraphs in every column (a non-breaking space when no
+            // name is set), so the three lines always end up level.
             t.addCell(new Cell()
-                .add(new Paragraph(sig[0]).setFont(bold).setFontSize(7.5f))
-                .add(middle)
-                .add(new Paragraph(sig[1]).setFont(regular).setFontSize(10))
+                .add(new Paragraph(sigs[i][0]).setFont(bold).setFontSize(7.5f))
+                .add(new Paragraph(names[i] == null ? "\u00A0" : names[i]).setFont(regular).setFontSize(8f))
+                .add(new Paragraph(sigs[i][1]).setFont(regular).setFontSize(10).setMarginTop(gap))
                 .setBorder(Border.NO_BORDER)
                 .setPaddingRight(10).setPaddingBottom(2));
         }
-        doc.add(t);
+        return t;
+    }
+
+    /** Height an element would take at this width, laid out off-page (nothing is drawn). */
+    private float measure(Document doc, Table t, float width) {
+        com.itextpdf.layout.renderer.IRenderer r = t.createRendererSubTree().setParent(doc.getRenderer());
+        com.itextpdf.layout.layout.LayoutResult lr = r.layout(new com.itextpdf.layout.layout.LayoutContext(
+                new com.itextpdf.layout.layout.LayoutArea(1, new com.itextpdf.kernel.geom.Rectangle(width, 2000f))));
+        return lr.getOccupiedArea().getBBox().getHeight();
     }
 
     private void buildDates(Document doc, PdfFont regular) {
