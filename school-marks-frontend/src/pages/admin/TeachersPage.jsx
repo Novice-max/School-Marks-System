@@ -63,7 +63,7 @@ export default function TeachersPage() {
     if (!window.confirm(`${action === 'deactivate' ? 'Deactivate' : 'Reactivate'} ${teacher.firstName}?`)) return;
     setToggling(teacher.teacherId);
     try { await api.post(`/admin/teachers/${teacher.teacherId}/${action}`); toast.success(`Teacher ${action}d`); load(); }
-    catch { toast.error(`Failed to ${action} teacher`); }
+    catch (err) { toast.error(err.response?.data?.message || `Failed to ${action} teacher`); }
     finally { setToggling(null); }
   };
 
@@ -78,7 +78,7 @@ export default function TeachersPage() {
       await api.put(`/admin/teachers/${panelTeacher.teacherId}`, editData);
       toast.success('Teacher updated'); load();
       setPanelTeacher(prev => ({ ...prev, ...editData }));
-    } catch { toast.error('Failed to update teacher'); }
+    } catch (err) { toast.error(err.response?.data?.message || 'Failed to update teacher'); }
     finally { setEditLoading(false); }
   };
 

@@ -38,6 +38,7 @@ public class PromotionService {
     private final ExamRepository examRepository;
     private final TeacherSubjectAssignmentRepository assignmentRepository;
     private final AuditService auditService;
+    private final StaffService staffService;
     private final EntityManager em;
 
     // ── Results ───────────────────────────────────────────────────
@@ -173,8 +174,8 @@ public class PromotionService {
         current.setClosedBy(username);
         yearRepository.saveAndFlush(current);
         next.setIsCurrent(true);
-        if (next.getHeadteacher() == null) next.setHeadteacher(current.getHeadteacher()); // same head carries on
         yearRepository.saveAndFlush(next);
+        staffService.carryHeadteacher(from, to);   // same head carries on into the new year
 
         auditService.record(AuditService.STUDENTS, "PROMOTION", "academic_years", null,
                 "Year-end promotion " + from + " → " + to + ": " + promoted + " promoted, "
@@ -259,6 +260,7 @@ public class PromotionService {
         em.flush();
 
         // 2. Remove the new year's (empty) classes and the year itself; reopen the old year
+        staffService.clearYear(to);
         classRoomRepository.deleteAll(classRoomRepository.findByAcademicYear(to));
         AcademicYear next = yearRepository.findById(to).orElseThrow();
         next.setIsCurrent(false);

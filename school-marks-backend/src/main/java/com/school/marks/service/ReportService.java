@@ -40,7 +40,7 @@ public class ReportService {
     private final ExamRepository examRepository;
     private final StudentRepository studentRepository;
     private final EnrollmentService enrollmentService;
-    private final com.school.marks.repository.AcademicYearRepository academicYearRepository;
+    private final StaffService staffService;
     private final ClassRoomRepository classRoomRepository;
     private final SubjectRepository subjectRepository;
 
@@ -177,8 +177,10 @@ public class ReportService {
         doc.add(new Paragraph(exam.getClassRoom().getDisplayName() + " \u2014 "
                 + exam.getExamName() + " | Term " + exam.getTerm() + " | " + exam.getAcademicYear())
                 .setFont(regular).setFontSize(11).setTextAlignment(TextAlignment.CENTER));
-        if (exam.getClassRoom().getClassTeacher() != null) {
-            doc.add(new Paragraph("Class Teacher: " + exam.getClassRoom().getClassTeacher().getFullName())
+        String examClassTeacher = StaffService.titled(
+                staffService.classTeacher(exam.getClassRoom().getClassId(), exam.getTerm()).orElse(null));
+        if (examClassTeacher != null) {
+            doc.add(new Paragraph("Class Teacher: " + examClassTeacher)
                     .setFont(regular).setFontSize(10).setTextAlignment(TextAlignment.CENTER));
         }
         doc.add(new Paragraph(" "));
@@ -375,7 +377,7 @@ public class ReportService {
                 .add(new Text("FACILITATOR'S COMMENT:  ").setFont(bold).setFontSize(9f))
                 .add(new Text(generateFacilitatorComment(student.getFirstName(), alvl, gl)).setFont(boldItalic).setFontSize(9f))
                 .setMarginTop(8));
-        buildSignatures(doc, bold, regular, st, exam.getClassRoom());
+        buildSignatures(doc, bold, regular, st, exam.getClassRoom(), exam.getTerm());
         doc.close(); return baos.toByteArray();
     }
 
@@ -495,7 +497,7 @@ public class ReportService {
                 .add(new Text(generateFacilitatorComment(student.getFirstName(), aC>0?getGrade(oAvg):"ME1", gl)).setFont(boldItalic).setFontSize(snapFont + 1f))
                 .setMarginTop(p2Mrg));
         buildCoreCompetencies(doc, bold, regular, snapFont, cellPad, p2Mrg);
-        buildSignatures(doc, bold, regular, sTotal, classRoom);
+        buildSignatures(doc, bold, regular, sTotal, classRoom, term);
         doc.close(); return baos.toByteArray();
     }
 
@@ -652,7 +654,7 @@ public class ReportService {
                     .add(new Text(generateFacilitatorComment(student.getFirstName(), aC>0?getGrade(oAvg):"ME1", gl)).setFont(boldItalic).setFontSize(snapFont + 1f))
                     .setMarginTop(p2Mrg));
             buildCoreCompetencies(doc, bold, regular, snapFont, cellPad, p2Mrg);
-            buildSignatures(doc, bold, regular, sTotal, classRoom);
+            buildSignatures(doc, bold, regular, sTotal, classRoom, term);
             count++;
         }
         if (count==0) throw new RuntimeException("No report cards could be generated \u2014 ensure marks are entered");
@@ -824,10 +826,12 @@ public class ReportService {
      * not guessed), so sparse classes get a generous gap and dense classes still
      * fit on page 2.
      */
-    private void buildSignatures(Document doc, PdfFont bold, PdfFont regular, int sTotal, ClassRoom cls) {
-        String head = cls == null ? null : academicYearRepository.findById(cls.getAcademicYear())
-                .map(y -> y.getHeadteacher() != null ? y.getHeadteacher().getFullName() : null).orElse(null);
-        String classT = cls != null && cls.getClassTeacher() != null ? cls.getClassTeacher().getFullName() : null;
+    private void buildSignatures(Document doc, PdfFont bold, PdfFont regular, int sTotal, ClassRoom cls, Integer term) {
+        // The names of whoever held each post in THIS term, printed as "Tr. Name"
+        String head = cls == null ? null
+                : StaffService.titled(staffService.headteacher(cls.getAcademicYear(), term).orElse(null));
+        String classT = cls == null ? null
+                : StaffService.titled(staffService.classTeacher(cls.getClassId(), term).orElse(null));
 
         // 1. Height of the block with no gap at all
         float width = doc.getPdfDocument().getDefaultPageSize().getWidth() - doc.getLeftMargin() - doc.getRightMargin();

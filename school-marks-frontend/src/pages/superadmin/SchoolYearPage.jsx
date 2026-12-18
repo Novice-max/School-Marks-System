@@ -4,8 +4,10 @@ import toast from 'react-hot-toast';
 import {
   getPromotionPreview, runPromotion, getUndoStatus, undoPromotion,
   getClasses, getTeachers, setClassTeacher, getAcademicYears,
-  getHeadteacher, setHeadteacher, getTeachersWithStatus,
+  getHeadteacher, setHeadteacher, getTeachersWithStatus, getClassTeachers,
 } from '../../api/client';
+
+const TERMS = [1, 2, 3];
 import { useSuperTheme } from '../../components/superTheme';
 import { PageHeader, Panel, Button, Pill, Modal, Empty, useInputStyle } from '../../components/superUi';
 
@@ -32,20 +34,25 @@ export default function SchoolYearPage() {
   const [typed, setTyped]       = useState('');
   const [undoOpen, setUndoOpen] = useState(false);
   const [result, setResult]     = useState(null);
-  const [head, setHead]         = useState(null);       // { academicYear, teacherId?, name?, username? }
+  const [head, setHead]         = useState(null);       // { academicYear, terms: [{term, teacherId?, name?}] }
   const [headPick, setHeadPick] = useState('');
+  const [headFrom, setHeadFrom] = useState(1);          // "from Term N"
+  const [ctMap, setCtMap]       = useState({});         // classId → [t1, t2, t3] teacher ids
   const [headOpen, setHeadOpen] = useState(false);
   const [logins, setLogins]     = useState([]);         // teachers with an active login
 
   const load = async () => {
     setLoading(true);
     try {
-      const [p, u, y, c, tc, h, ws] = await Promise.all([
+      const [p, u, y, c, tc, h, ws, ct] = await Promise.all([
         getPromotionPreview(), getUndoStatus(), getAcademicYears(), getClasses(), getTeachers(),
-        getHeadteacher(), getTeachersWithStatus(),
+        getHeadteacher(), getTeachersWithStatus(), getClassTeachers(),
       ]);
       setPreview(p.data); setUndo(u.data); setYears(y.data); setClasses(c.data); setTeachers(tc.data);
-      setHead(h.data); setHeadPick(h.data.teacherId ? String(h.data.teacherId) : '');
+      setHead(h.data);
+      const lastHead = h.data.terms?.[2]?.teacherId;
+      setHeadPick(lastHead ? String(lastHead) : '');
+      setCtMap(Object.fromEntries(ct.data.map(r => [r.classId, r.terms])));
       setLogins(ws.data.filter(x => x.username && x.isActive !== false)
         .sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)));
     } catch (err) {
@@ -60,7 +67,13 @@ export default function SchoolYearPage() {
            .sort((a, b) => a.gradeLevel - b.gradeLevel), [classes, current]);
   const sortedTeachers = useMemo(() =>
     [...teachers].sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)), [teachers]);
-  const assignedCount = currentClasses.filter(c => c.classTeacher).length;
+  const assignedCount = currentClasses.filter(c => (ctMap[c.classId] || [])[0]).length;
+  const teacherName = id => {
+    const x = teachers.find(tc => tc.teacherId === id);
+    return x ? `${x.firstName} ${x.lastName}` : null;
+  };
+  const headInTerm = term => head?.terms?.find(x => x.term === term);
+  const currentHeadName = headInTerm(3)?.name;
 
   const doPromote = async () => {
     setBusy('run');
@@ -90,9 +103,9 @@ export default function SchoolYearPage() {
   const saveHead = async () => {
     setBusy('head');
     try {
-      const { data } = await setHeadteacher(headPick ? Number(headPick) : null);
+      const { data } = await setHeadteacher(headFrom, headPick ? Number(headPick) : null);
       setHead(data); setHeadOpen(false);
-      toast.success(data.name ? `${data.name} is now the headteacher` : 'Headteacher removed');
+      toast.success(pickedName ? `${pickedName} is headteacher from Term ${headFrom}` : `No headteacher from Term ${headFrom}`);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Could not change the headteacher');
     } finally { setBusy(''); }
@@ -102,14 +115,14 @@ export default function SchoolYearPage() {
     return x ? `${x.firstName} ${x.lastName}` : null;
   })();
 
-  const assign = async (cls, teacherId) => {
+  const assign = async (cls, term, teacherId) => {
     setBusy(`ct-${cls.classId}`);
     try {
-      const { data } = await setClassTeacher(cls.classId, teacherId ? Number(teacherId) : null);
-      setClasses(cs => cs.map(c => c.classId === data.classId ? data : c));
+      const { data } = await setClassTeacher(cls.classId, term, teacherId ? Number(teacherId) : null);
+      setCtMap(m => ({ ...m, [cls.classId]: data.terms }));
       toast.success(teacherId
-        ? `${data.classTeacher.firstName} ${data.classTeacher.lastName} → ${gradeName(cls.gradeLevel)}`
-        : `Class teacher cleared for ${gradeName(cls.gradeLevel)}`);
+        ? `${teacherName(Number(teacherId))} → ${gradeName(cls.gradeLevel)}, from Term ${term}`
+        : `Class teacher cleared for ${gradeName(cls.gradeLevel)}, from Term ${term}`);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Could not save the class teacher');
     } finally { setBusy(''); }
@@ -226,10 +239,24 @@ export default function SchoolYearPage() {
 
       {/* ── Headteacher ── */}
       <Panel title={`Headteacher · ${head?.academicYear || ''}`} style={{ marginBottom: 16 }}
-             right={head?.name
-               ? <Pill color={th.goldStrong} bg={th.goldSoft}><Crown size={12} /> {head.name}</Pill>
+             right={currentHeadName
+               ? <Pill color={th.goldStrong} bg={th.goldSoft}><Crown size={12} /> {currentHeadName}</Pill>
                : <Pill>Not chosen</Pill>}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, marginBottom: 14 }}>
+          {TERMS.map(term => (
+            <div key={term} style={{ padding: '10px 12px', borderRadius: 10, background: t.rowAlt }}>
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: t.textMuted, textTransform: 'uppercase', letterSpacing: '.05em' }}>Term {term}</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: headInTerm(term)?.name ? t.text : t.textFaint, marginTop: 3 }}>
+                {headInTerm(term)?.name ? `Tr. ${headInTerm(term).name}` : '—'}
+              </div>
+            </div>
+          ))}
+        </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <select style={{ ...input, width: 'auto' }} value={headFrom} disabled={busy === 'head'}
+                  onChange={e => setHeadFrom(Number(e.target.value))}>
+            {TERMS.map(term => <option key={term} value={term}>From Term {term}</option>)}
+          </select>
           <select style={{ ...input, maxWidth: 340 }} value={headPick} disabled={busy === 'head'}
                   onChange={e => setHeadPick(e.target.value)}>
             <option value="">— No headteacher —</option>
@@ -237,22 +264,24 @@ export default function SchoolYearPage() {
               <option key={l.teacherId} value={l.teacherId}>{l.firstName} {l.lastName} · {l.username}</option>
             ))}
           </select>
-          <Button disabled={busy === 'head' || headPick === (head?.teacherId ? String(head.teacherId) : '')}
+          <Button disabled={busy === 'head' || headPick === String(headInTerm(headFrom)?.teacherId || '')}
                   onClick={() => setHeadOpen(true)}>Save</Button>
         </div>
         <p style={{ margin: '10px 0 0', fontSize: 13, color: t.textMuted, lineHeight: 1.5 }}>
           The headteacher keeps their own classes and gains the school admin area (assignments, exams,
-          teacher profiles, reports) on their next sign-in. Their name prints beside “Head Teacher's signature”
-          on this year's report cards. The activity log stays yours only.
+          teacher profiles, reports) on their next sign-in. Each term's report cards print that term's
+          headteacher, so earlier terms keep the name of whoever led them. The activity log stays yours only.
         </p>
       </Panel>
 
       <Modal open={headOpen} onClose={() => busy !== 'head' && setHeadOpen(false)}
-             title={pickedName ? `Make ${pickedName} headteacher?` : 'Remove the headteacher?'} width={460}>
+             title={pickedName ? `${pickedName} as headteacher from Term ${headFrom}?` : `No headteacher from Term ${headFrom}?`} width={480}>
         <p style={{ margin: 0, fontSize: 14, color: t.textMuted, lineHeight: 1.5 }}>
           {pickedName
-            ? <>Their login gains admin powers.{head?.name ? <> <b style={{ color: t.text }}>{head.name}</b> goes back to a normal teacher.</> : null}</>
-            : <>{head?.name} goes back to a normal teacher and no name prints on report cards.</>}
+            ? <>{headFrom === 3 ? 'Term 3' : `Terms ${headFrom}–3`} will print <b style={{ color: t.text }}>Tr. {pickedName}</b>
+                {headFrom > 1 ? <>; Term{headFrom > 2 ? 's 1–2 keep their' : ' 1 keeps its'} headteacher</> : null}.
+                Their login gains admin powers{currentHeadName && currentHeadName !== pickedName ? <>, and <b style={{ color: t.text }}>{currentHeadName}</b> goes back to a normal teacher</> : null}.</>
+            : <>{headFrom === 3 ? 'Term 3' : `Terms ${headFrom}–3`} will print no headteacher name.</>}
         </p>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
           <Button variant="ghost" disabled={busy === 'head'} onClick={() => setHeadOpen(false)}>Cancel</Button>
@@ -263,30 +292,38 @@ export default function SchoolYearPage() {
       {/* ── Class teachers ── */}
       <Panel title={`Class teachers · ${current ? current.academicYear : ''}`} pad={0}
              right={<Pill mono>{assignedCount}/{currentClasses.length} assigned</Pill>}>
+        <p style={{ margin: 0, padding: '12px 16px 4px', fontSize: 13, color: t.textMuted, lineHeight: 1.5 }}>
+          Set Term 1 and the later terms follow. When a teacher is replaced, change the term they took over
+          from; earlier terms keep the old name on their report cards and marklists.
+        </p>
         {currentClasses.length === 0 ? <Empty>No classes in the current year.</Empty> : (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead><tr>
                 <th style={th_}>Class</th>
-                <th style={th_}>Class teacher (prints on the marklist)</th>
+                {TERMS.map(term => <th key={term} style={th_}>Term {term}</th>)}
               </tr></thead>
               <tbody>
                 {currentClasses.map(c => (
                   <tr key={c.classId}>
-                    <td style={{ ...td, fontWeight: 700, width: '32%' }}>{gradeName(c.gradeLevel)}</td>
-                    <td style={td}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <UserRound size={16} style={{ color: c.classTeacher ? th.gold : t.textFaint, flexShrink: 0 }} />
-                        <select style={{ ...input, maxWidth: 340 }} disabled={busy === `ct-${c.classId}`}
-                                value={c.classTeacher?.teacherId || ''}
-                                onChange={e => assign(c, e.target.value)}>
-                          <option value="">— Not assigned —</option>
-                          {sortedTeachers.map(tc => (
-                            <option key={tc.teacherId} value={tc.teacherId}>{tc.firstName} {tc.lastName}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </td>
+                    <td style={{ ...td, fontWeight: 700, width: '16%' }}>{gradeName(c.gradeLevel)}</td>
+                    {TERMS.map(term => {
+                      const id = (ctMap[c.classId] || [])[term - 1];
+                      return (
+                        <td key={term} style={td}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <UserRound size={15} style={{ color: id ? th.gold : t.textFaint, flexShrink: 0 }} />
+                            <select style={{ ...input, minWidth: 0 }} disabled={busy === `ct-${c.classId}`}
+                                    value={id || ''} onChange={e => assign(c, term, e.target.value)}>
+                              <option value="">— Not assigned —</option>
+                              {sortedTeachers.map(tc => (
+                                <option key={tc.teacherId} value={tc.teacherId}>{tc.firstName} {tc.lastName}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>

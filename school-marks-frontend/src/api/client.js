@@ -105,7 +105,10 @@ export const getPromotionPreview = ()             => api.get('/superadmin/promot
 export const runPromotion        = (fromYear)     => api.post('/superadmin/promotion/run', { fromYear });
 export const getUndoStatus       = ()             => api.get('/superadmin/promotion/undo');
 export const undoPromotion       = (toYear)       => api.post('/superadmin/promotion/undo', { toYear });
-export const setClassTeacher     = (classId, teacherId) => api.put(`/superadmin/classes/${classId}/class-teacher`, { teacherId });
+// Class teachers and headteacher are recorded per term (1–3); changing a term also
+// updates the later terms that continued the previous person.
+export const getClassTeachers    = ()             => api.get('/superadmin/class-teachers');
+export const setClassTeacher     = (classId, term, teacherId) => api.put(`/superadmin/classes/${classId}/class-teacher`, { term, teacherId });
 export const getHeadteacher      = ()             => api.get('/superadmin/headteacher');
-export const setHeadteacher      = (teacherId)    => api.put('/superadmin/headteacher', { teacherId });
+export const setHeadteacher      = (fromTerm, teacherId) => api.put('/superadmin/headteacher', { fromTerm, teacherId });
 export const getTeachersWithStatus = ()           => api.get('/admin/teachers/with-status');
