@@ -342,4 +342,84 @@ class PromotionIntegrationTest {
         int with = pages(reports.generateAllTermReportsPdf(g4, 3, "2026"));
         assertEquals(without, with, "long names must not push report cards onto extra pages");
     }
+
+    /** Real classes have 10+ subjects: the tightest layout. 2 pages per student, names on page 2. */
+    @Test
+    void denseReportCardsStayTwoPagesWithNames() throws Exception {
+        ClassRoom g7 = c2026.get(7);
+        Exam e = examRepo.save(Exam.builder().examName("End Term").term(3).academicYear("2026").classRoom(g7).build());
+        List<Student> kids = studentRepo.findByClassRoom_ClassId(g7.getClassId());
+        String[] names = {"English","Kiswahili","Mathematics","Integrated Science","Agriculture","Social Studies",
+                "Religious Activities","Pre-Technical Studies","Creative Arts & Sports","French Language","Computer Studies"};
+        for (String n : names) {
+            Subject sub = subjectRepo.save(Subject.builder().subjectName(n).levelType("junior_secondary").build());
+            for (Student k : kids) markRepo.save(Mark.builder().student(k).subject(sub).exam(e)
+                    .score(new BigDecimal("55")).grade("ME2").gradePoints(3).build());
+        }
+        byte[] plain = reports.generateAllTermReportsPdf(g7.getClassId(), 3, "2026");
+        assertEquals(2 * kids.size(), pages(plain), "2 pages per student without names");
+
+        User a = teacherLogin("Wanjiku Mary-Elizabeth", "Kariuki-Ndungu", "mkariuki");
+        promotionController.setHeadteacher(Map.of("teacherId", a.getTeacher().getTeacherId()));
+        ClassRoom c = classRepo.findById(g7.getClassId()).orElseThrow();
+        c.setClassTeacher(teacherRepo.save(Teacher.builder().firstName("Christopher Alexander").lastName("Omondi-Otieno").build()));
+        classRepo.save(c);
+
+        byte[] named = reports.generateAllTermReportsPdf(g7.getClassId(), 3, "2026");
+        assertEquals(2 * kids.size(), pages(named), "2 pages per student with names");
+        try (var d = new com.itextpdf.kernel.pdf.PdfDocument(
+                new com.itextpdf.kernel.pdf.PdfReader(new java.io.ByteArrayInputStream(named)))) {
+            String p2 = com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor.getTextFromPage(d.getPage(2));
+            assertTrue(p2.contains("Wanjiku Mary-Elizabeth Kariuki-Ndungu"), "head's name on page 2");
+            assertTrue(p2.contains("Christopher Alexander Omondi-Otieno"), "class teacher's name on page 2");
+        }
+        // single-student card too
+        assertEquals(2, pages(reports.generateTermReportPdf(kids.get(0).getStudentId(), g7.getClassId(), 3, "2026")));
+    }
+
+    /** Every subject count a class could have: each student's card is exactly 2 pages, with or without names. */
+    @Test
+    void everyReportCardIsExactlyTwoPages() throws Exception {
+        String[] all = {"English","Kiswahili","Mathematics","Integrated Science","Agriculture","Social Studies",
+                "Religious Activities","Pre-Technical Studies","Creative Arts & Sports","French Language",
+                "Computer Studies","Health Education","Life Skills","Home Science"};
+        User a = teacherLogin("Wanjiku Mary-Elizabeth", "Kariuki-Ndungu", "mkariuki");
+        Teacher ct = teacherRepo.save(Teacher.builder().firstName("Christopher Alexander").lastName("Omondi-Otieno").build());
+        StringBuilder report = new StringBuilder();
+        for (int n = 1; n <= all.length; n++) {
+            // own level type per class, so each class sees exactly its n subjects
+            String lt = "lt" + n;
+            ClassRoom c = classRepo.save(ClassRoom.builder().gradeLevel(8).levelType(lt).academicYear("2026").build());
+            List<Subject> subs = new ArrayList<>();
+            for (int j = 0; j < n; j++)
+                subs.add(subjectRepo.save(Subject.builder().subjectName(all[j]).levelType(lt).build()));
+            for (int k = 0; k < 2; k++) {
+                Student st = studentRepo.save(Student.builder().firstName("Kid" + k).lastName("N" + n)
+                        .admissionNumber("T" + n + "-" + k).classRoom(c).build());
+                enrollments.enrollNew(st, c);
+            }
+            List<Student> kids = studentRepo.findByClassRoom_ClassId(c.getClassId());
+            for (String exam : new String[]{"Opener", "Mid Term", "End Term"}) {
+                Exam e = examRepo.save(Exam.builder().examName(exam).term(3).academicYear("2026").classRoom(c).build());
+                for (int j = 0; j < n; j++) {
+                    Subject sub = subs.get(j);
+                    for (Student kd : kids) markRepo.save(Mark.builder().student(kd).subject(sub).exam(e)
+                            .score(new BigDecimal(30 + j * 4)).grade("ME2").gradePoints(3).build());
+                }
+            }
+            promotionController.setHeadteacher(new HashMap<>(Map.of("teacherId", a.getTeacher().getTeacherId())));
+            int named = pages(reports.generateAllTermReportsPdf(c.getClassId(), 3, "2026"));
+            c.setClassTeacher(ct); classRepo.save(c);
+            int both = pages(reports.generateAllTermReportsPdf(c.getClassId(), 3, "2026"));
+            Map<String, Long> none = new HashMap<>(); none.put("teacherId", null);
+            promotionController.setHeadteacher(none);
+            c.setClassTeacher(null); classRepo.save(c);
+            int plain = pages(reports.generateAllTermReportsPdf(c.getClassId(), 3, "2026"));
+            int single = pages(reports.generateTermReportPdf(kids.get(0).getStudentId(), c.getClassId(), 3, "2026"));
+            report.append(n).append(" subjects: plain=").append(plain).append(" head=").append(named)
+                  .append(" both=").append(both).append(" single=").append(single).append('\n');
+            if (plain != 4 || named != 4 || both != 4 || single != 2) fail("Not 2 pages per card:\n" + report);
+        }
+        System.out.println(report);
+    }
 }
