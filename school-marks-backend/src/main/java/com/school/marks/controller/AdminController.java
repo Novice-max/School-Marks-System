@@ -96,7 +96,7 @@ public class AdminController {
                 .orElseThrow(() -> new RuntimeException("User account not found"));
         if (user.getRole() == User.Role.HEADTEACHER)
             throw new IllegalArgumentException(user.getDisplayName()
-                    + " is the headteacher. Change the headteacher in the Control Room first.");
+                    + " is the headteacher. Change the headteacher.");
         user.setIsActive(false);
         userRepository.save(user);
         audit.record(AuditService.TEACHERS, "DEACTIVATE", "users", user.getUserId(),
