@@ -26,6 +26,7 @@ ping_hc() {  # $1 = "" | "/start" | "/fail", $2 = message
 fail() { echo "BACKUP FAILED: $1" >&2; ping_hc /fail "$1"; exit 1; }
 trap 'fail "error on line $LINENO (exit $?)"' ERR
 
+echo "backup: starting ($(date -u +%FT%TZ))"
 ping_hc /start "starting"
 
 STAMP=$(TZ=Africa/Nairobi date +%Y-%m-%d_%H%M)
@@ -37,9 +38,11 @@ ENC="${DUMP}.age"
 NAME=$(basename "$ENC")
 
 # 1. Wait for the database (Railway's private network can take a few seconds at start)
+DB_HOST=$(sed -E 's#^[a-z]+://[^@]*@([^:/?]+).*#\1#' <<<"$DATABASE_URL")
+echo "backup: waiting for database at $DB_HOST"
 for i in $(seq 1 20); do
-  pg_isready -d "$DATABASE_URL" -t 3 >/dev/null 2>&1 && break
-  [ "$i" -eq 20 ] && fail "database not reachable after 60s"
+  if READY=$(pg_isready -d "$DATABASE_URL" -t 3 2>&1); then echo "backup: database ready"; break; fi
+  [ "$i" -eq 20 ] && fail "database not reachable after 60s: $READY"
   sleep 3
 done
 
@@ -47,6 +50,7 @@ done
 STUDENTS=$(psql "$DATABASE_URL" -tAX -c "SELECT count(*) FROM students")
 [ "$STUDENTS" -ge "$MIN_STUDENTS" ] || fail "only $STUDENTS students in database (expected >= $MIN_STUDENTS)"
 
+echo "backup: $STUDENTS students, dumping"
 # 3. Dump (custom format, compressed). Time limit so a hang can't block future runs.
 timeout 900 pg_dump --format=custom --dbname="$DATABASE_URL" --file="$DUMP"
 
@@ -57,11 +61,13 @@ for t in students student_enrollments marks exams classes users; do
 done
 DUMP_BYTES=$(stat -c %s "$DUMP")
 
+echo "backup: dump ok (${DUMP_BYTES} bytes), encrypting"
 # 5. Encrypt with the public key (the private key never touches Railway)
 age -r "$AGE_RECIPIENT" -o "$ENC" "$DUMP"
 rm -f "$DUMP"
 ENC_BYTES=$(stat -c %s "$ENC")
 
+echo "backup: uploading $NAME"
 # 6. Upload: daily/ always, monthly/ on the 1st (Nairobi date)
 s3() { timeout 600 aws s3 "$@" --endpoint-url "$R2_ENDPOINT" --only-show-errors; }
 s3 cp "$ENC" "s3://$R2_BUCKET/daily/$NAME"
