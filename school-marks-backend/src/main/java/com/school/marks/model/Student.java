@@ -36,6 +36,24 @@ public class Student {
 
     private String parentContact;
 
+    // ── Records (stage 1) ──
+    /** KEMIS learner number (ULI). Unique when present. */
+    @Column(name = "kemis_uli", length = 30)
+    private String kemisUli;
+
+    /** KNEC assessment number. Unique when present. */
+    @Column(length = 30)
+    private String assessmentNumber;
+
+    @Column(length = 30)
+    private String birthCertificateNumber;
+
+    /** Day the learner joined the school (not the day the record was typed). */
+    private LocalDate admissionDate;
+
+    @Column(length = 120)
+    private String previousSchool;
+
     // Kept for the existing code: always equal to (status == ACTIVE).
     // Change it only through setStatus(), never directly.
     @Builder.Default

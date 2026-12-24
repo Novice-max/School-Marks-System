@@ -42,9 +42,7 @@ export const getTeachers             = ()          => api.get('/admin/teachers')
 export const createTeacher           = (data)      => api.post('/admin/teachers', data);
 export const getClasses              = ()          => api.get('/admin/classes');
 export const createClass             = (data)      => api.post('/admin/classes', data);
-export const getStudents             = ()          => api.get('/admin/students');
-export const getStudentsByClass      = (classId)   => api.get(`/admin/students/class/${classId}`);
-export const createStudent           = (data)      => api.post('/admin/students', data);
+export const getStudentsByClass      = (classId)   => api.get(`/records/students/class/${classId}`);
 export const getSubjects             = ()          => api.get('/admin/subjects');
 export const getExams                = ()          => api.get('/admin/exams');
 export const createExam              = (data)      => api.post('/admin/exams', data);
@@ -56,9 +54,21 @@ export const getAssignmentTerms      = ()          => api.get('/admin/assignment
 export const copyAssignmentsToTerm   = (body)      => api.post('/admin/assignments/copy-term', body);
 
 export const updateTeacher       = (id, data) => api.put(`/admin/teachers/${id}`, data);
-export const updateStudent       = (id, data) => api.put(`/admin/students/${id}`, data);
-export const deactivateStudent   = (id)       => api.post(`/admin/students/${id}/deactivate`);
-export const activateStudent     = (id)       => api.post(`/admin/students/${id}/activate`);
+
+// ── Records (students, guardians) — secretary + admins; headteacher read-only ──
+export const getNextAdmissionNumber = ()               => api.get('/records/next-admission-number');
+export const searchStudents         = (q)              => api.get('/records/students/search', { params: { q } });
+export const getStudentProfile      = (id)             => api.get(`/records/students/${id}`);
+export const admitStudent           = (data)           => api.post('/records/students', data);
+export const updateStudent          = (id, data)       => api.put(`/records/students/${id}`, data);
+export const markStudentLeft        = (id)             => api.post(`/records/students/${id}/leave`);
+export const reactivateStudent      = (id)             => api.post(`/records/students/${id}/reactivate`);
+export const getLatestMarks         = (id)             => api.get(`/records/students/${id}/latest-marks`);
+export const lookupGuardian         = (phone)          => api.get('/records/guardians/lookup', { params: { phone } });
+export const addGuardian            = (studentId, d)   => api.post(`/records/students/${studentId}/guardians`, d);
+export const updateGuardian         = (guardianId, d)  => api.put(`/records/guardians/${guardianId}`, d);
+export const updateGuardianLink     = (sid, gid, d)    => api.put(`/records/students/${sid}/guardians/${gid}`, d);
+export const removeGuardian         = (sid, gid)       => api.delete(`/records/students/${sid}/guardians/${gid}`);
 export const updateClass         = (id, data) => api.put(`/admin/classes/${id}`, data);
 
 // ── Analytics ──

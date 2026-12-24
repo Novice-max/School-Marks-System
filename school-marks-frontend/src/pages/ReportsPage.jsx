@@ -94,7 +94,7 @@ export default function ReportsPage() {
 
   useEffect(() => {
     if (!cardClass) { setStudents([]); return; }
-    api.get(`/admin/students/class/${cardClass}`).then(r => setStudents(r.data));
+    api.get(`/records/students/class/${cardClass}`).then(r => setStudents(r.data));
   }, [cardClass]);
 
   const dlMarklist = async () => {

@@ -190,6 +190,7 @@ public class SuperAdminController {
     public ResponseEntity<List<Map<String, Object>>> listAdmins() {
         List<User> users = new ArrayList<>(userRepository.findByRoleOrderByUsernameAsc(User.Role.SUPERADMIN));
         users.addAll(userRepository.findByRoleOrderByUsernameAsc(User.Role.ADMIN));
+        users.addAll(userRepository.findByRoleOrderByUsernameAsc(User.Role.SECRETARY));
         return ResponseEntity.ok(users.stream().map(this::adminDto).toList());
     }
 
@@ -198,6 +199,13 @@ public class SuperAdminController {
     public ResponseEntity<Map<String, Object>> createAdmin(@RequestBody Map<String, String> body) {
         String username = trim(body.get("username"));
         String fullName = trim(body.get("fullName"));
+        // Office accounts only: ADMIN (default) or SECRETARY. Never SUPERADMIN, never teachers.
+        String roleName = trim(body.get("role"));
+        User.Role role = roleName == null ? User.Role.ADMIN : switch (roleName.toUpperCase()) {
+            case "ADMIN" -> User.Role.ADMIN;
+            case "SECRETARY" -> User.Role.SECRETARY;
+            default -> throw new IllegalArgumentException("Role must be ADMIN or SECRETARY");
+        };
 
         if (fullName == null || fullName.length() < 2)
             throw new IllegalArgumentException("Full name is required");
@@ -211,14 +219,14 @@ public class SuperAdminController {
                 .username(username)
                 .fullName(fullName)
                 .passwordHash(passwordEncoder.encode(tempPassword))
-                .role(User.Role.ADMIN)        // this endpoint can never create a SUPERADMIN
+                .role(role)                   // this endpoint can never create a SUPERADMIN
                 .isFirstLogin(true)
                 .isActive(true)
                 .build();
         User saved = userRepository.save(admin);
 
         audit.record(AuditService.ADMINS, "CREATE", "users", saved.getUserId(),
-                "Registered admin " + fullName + " (login: " + username + ")");
+                "Registered " + (role == User.Role.SECRETARY ? "secretary " : "admin ") + fullName + " (login: " + username + ")");
 
         Map<String, Object> res = new LinkedHashMap<>(adminDto(saved));
         res.put("tempPassword", tempPassword); // shown once, never stored in plain text
@@ -421,8 +429,8 @@ public class SuperAdminController {
         User u = userRepository.findById(userId).orElseThrow(() -> new RuntimeException("Account not found"));
         if (u.getRole() == User.Role.SUPERADMIN)
             throw new AccessDeniedException("Super admin accounts cannot be modified or deactivated");
-        if (u.getRole() != User.Role.ADMIN)
-            throw new AccessDeniedException("Only admin accounts are managed here — teachers are managed on the Teachers page");
+        if (u.getRole() != User.Role.ADMIN && u.getRole() != User.Role.SECRETARY)
+            throw new AccessDeniedException("Only admin and secretary accounts are managed here — teachers are managed on the Teachers page");
         return u;
     }
 

@@ -29,7 +29,8 @@ import SchoolYearPage       from './pages/superadmin/SchoolYearPage';
 const ADMIN_ROLES   = ['ADMIN', 'HEADTEACHER', 'SUPERADMIN'];   // superadmin can do everything an admin can
 const TEACHER_ROLES = ['TEACHER', 'HEADTEACHER'];                // the headteacher still teaches
 const SUPER_ROLES   = ['SUPERADMIN'];
-const ANY_ROLE      = ['TEACHER', 'HEADTEACHER', 'ADMIN', 'SUPERADMIN'];
+const RECORDS_ROLES = ['SECRETARY', 'ADMIN', 'HEADTEACHER', 'SUPERADMIN']; // the headteacher sees records read-only
+const ANY_ROLE      = ['TEACHER', 'HEADTEACHER', 'ADMIN', 'SUPERADMIN', 'SECRETARY'];
 
 /**
  * roles: who may open this page. Anyone else is sent to their own home.
@@ -71,6 +72,10 @@ function AppRoutes() {
       <Route path="/admin/reports"     element={<PrivateRoute roles={ADMIN_ROLES}><ReportsPage /></PrivateRoute>} />
       {/* Old bookmark → subjects now live in the Control Room */}
       <Route path="/admin/subjects"    element={<Navigate to={user?.role === 'SUPERADMIN' ? '/superadmin/subjects' : '/admin'} replace />} />
+
+      {/* ── School office (secretary): student records + reports ── */}
+      <Route path="/records"           element={<PrivateRoute roles={RECORDS_ROLES}><StudentsPage /></PrivateRoute>} />
+      <Route path="/records/reports"   element={<PrivateRoute roles={RECORDS_ROLES}><ReportsPage /></PrivateRoute>} />
 
       {/* ── Teacher (no Reports page — downloads are admin-only) ── */}
       <Route path="/teacher"           element={<PrivateRoute roles={TEACHER_ROLES}><TeacherDashboard /></PrivateRoute>} />

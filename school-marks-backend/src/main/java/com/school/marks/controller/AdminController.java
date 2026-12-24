@@ -30,7 +30,6 @@ public class AdminController {
     private final PasswordEncoder passwordEncoder;
     private final UserRepository userRepository;
     private final AuditService audit;
-    private final com.school.marks.service.EnrollmentService enrollmentService;
     private final com.school.marks.service.AcademicYearService academicYearService;
 
     // ── Teachers ──
@@ -172,142 +171,7 @@ public class AdminController {
         return ResponseEntity.ok(saved);
     }
 
-    // ── Students ──
-    @GetMapping("/students")
-    public ResponseEntity<List<Student>> getAllStudents() { return ResponseEntity.ok(studentRepository.findAll()); }
-
-    @GetMapping("/students/search")
-    public ResponseEntity<List<Student>> searchStudents(@RequestParam String q) {
-        if (q == null || q.trim().length() < 2) {
-            return ResponseEntity.ok(List.of());
-        }
-        return ResponseEntity.ok(studentRepository.searchByNameOrAdmission(q.trim()));
-    }
-
-    @PostMapping("/students")
-    @Transactional
-    public ResponseEntity<?> createStudent(@RequestBody Map<String, Object> body) {
-        String admNo = (String) body.get("admissionNumber");
-        if (studentRepository.existsByAdmissionNumber(admNo)) {
-            return ResponseEntity.badRequest().body(Map.of("message",
-                "Admission number " + admNo + " already exists"));
-        }
-
-        ClassRoom classRoom = classRoomRepository.findById(
-            Long.valueOf(((Map<?,?>)body.get("classRoom")).get("classId").toString())
-        ).orElseThrow(() -> new RuntimeException("Class not found"));
-
-        // New students can only join a class of the current year
-        String currentYear = academicYearService.currentYear();
-        if (!currentYear.equals(classRoom.getAcademicYear())) {
-            return ResponseEntity.badRequest().body(Map.of("message",
-                "New students can only be added to a " + currentYear + " class."));
-        }
-
-        Student student = Student.builder()
-                .firstName((String) body.get("firstName"))
-                .lastName((String) body.get("lastName"))
-                .admissionNumber(admNo)
-                .gender((String) body.get("gender"))
-                .parentContact((String) body.get("parentContact"))
-                .classRoom(classRoom)
-                .isActive(true)
-                .build();
-
-        if (body.get("dateOfBirth") != null && !body.get("dateOfBirth").toString().isEmpty()) {
-            student.setDateOfBirth(java.time.LocalDate.parse(body.get("dateOfBirth").toString()));
-        }
-
-        Student saved = studentRepository.save(student);
-        enrollmentService.enrollNew(saved, classRoom); // start their enrollment history today
-        audit.record(AuditService.STUDENTS, "CREATE", "students", saved.getStudentId(),
-                "Added " + saved.getFullName() + " (" + saved.getAdmissionNumber() + ") to " + classRoom.getDisplayName());
-        return ResponseEntity.ok(saved);
-    }
-
-    @GetMapping("/students/class/{classId}")
-    public ResponseEntity<List<Student>> getStudentsByClass(@PathVariable Long classId) {
-        // Everyone who was ever in this class (from enrollment history), so a
-        // past year's class still lists its students after promotion
-        return ResponseEntity.ok(enrollmentService.everyoneIn(classId));
-    }
-
-    @GetMapping("/students/{studentId}/latest-marks")
-    public ResponseEntity<?> getLatestMarks(@PathVariable Long studentId) {
-        Student student = studentRepository.findById(studentId)
-                .orElseThrow(() -> new RuntimeException("Student not found"));
-
-        List<Exam> exams = examRepository.findByClassRoom_ClassIdOrderByExamIdDesc(
-                student.getClassRoom().getClassId());
-
-        if (exams.isEmpty()) {
-            return ResponseEntity.ok(Map.of("examName", "No exams", "marks", List.of()));
-        }
-
-        Exam latestExam = exams.get(0);
-
-        List<Mark> marks = markRepository.findByStudent_StudentIdAndExam_ExamId(
-                studentId, latestExam.getExamId());
-
-        double avg = marks.stream()
-                .mapToDouble(m -> m.getScore().doubleValue())
-                .average().orElse(0);
-
-        List<Map<String, Object>> markList = marks.stream().map(m -> Map.<String, Object>of(
-                "subject", m.getSubject().getSubjectName(),
-                "score", m.getScore(),
-                "grade", m.getGrade()
-        )).toList();
-
-        return ResponseEntity.ok(Map.of(
-                "examName", latestExam.getExamName() + " T" + latestExam.getTerm(),
-                "average", Math.round(avg * 100.0) / 100.0,
-                "grade", marks.isEmpty() ? "—" : markService.calculateCbcGrade(java.math.BigDecimal.valueOf(avg)),
-                "marks", markList
-        ));
-    }
-
-    @PutMapping("/students/{studentId}")
-    @Transactional
-    public ResponseEntity<Student> updateStudent(@PathVariable Long studentId, @RequestBody Map<String, String> body) {
-        Student student = studentRepository.findById(studentId)
-            .orElseThrow(() -> new RuntimeException("Student not found"));
-        String before = studentSnapshot(student);
-        if (body.containsKey("firstName")       && !body.get("firstName").isBlank())       student.setFirstName(body.get("firstName"));
-        if (body.containsKey("lastName")        && !body.get("lastName").isBlank())        student.setLastName(body.get("lastName"));
-        if (body.containsKey("admissionNumber") && !body.get("admissionNumber").isBlank()) student.setAdmissionNumber(body.get("admissionNumber"));
-        if (body.containsKey("gender"))          student.setGender(body.get("gender"));
-        if (body.containsKey("parentContact"))   student.setParentContact(body.get("parentContact"));
-        Student saved = studentRepository.save(student);
-        audit.record(AuditService.STUDENTS, "UPDATE", "students", studentId,
-                "Edited student " + saved.getFullName(), before, studentSnapshot(saved));
-        return ResponseEntity.ok(saved);
-    }
-
-    @PostMapping("/students/{studentId}/deactivate")
-    @Transactional
-    public ResponseEntity<String> deactivateStudent(@PathVariable Long studentId) {
-        Student student = studentRepository.findById(studentId)
-            .orElseThrow(() -> new RuntimeException("Student not found"));
-        if (student.getStatus() != Student.Status.ACTIVE) {
-            return ResponseEntity.badRequest().body(student.getFullName() + " is already " + student.getStatus());
-        }
-        enrollmentService.markLeft(student); // status LEFT + enrollment closed today
-        audit.record(AuditService.STUDENTS, "DEACTIVATE", "students", studentId,
-                "Deactivated " + student.getFullName() + " (" + student.getAdmissionNumber() + ")");
-        return ResponseEntity.ok("Student deactivated");
-    }
-
-    @PostMapping("/students/{studentId}/activate")
-    @Transactional
-    public ResponseEntity<String> activateStudent(@PathVariable Long studentId) {
-        Student student = studentRepository.findById(studentId)
-            .orElseThrow(() -> new RuntimeException("Student not found"));
-        enrollmentService.reactivate(student, academicYearService.currentYear());
-        audit.record(AuditService.STUDENTS, "ACTIVATE", "students", studentId,
-                "Reactivated " + student.getFullName() + " (" + student.getAdmissionNumber() + ")");
-        return ResponseEntity.ok("Student activated");
-    }
+    // ── Students ── moved to RecordsController (/api/records), shared with the secretary.
 
     // ── Subjects (read-only for admins — managed in /api/superadmin/subjects) ──
     @GetMapping("/subjects")
@@ -560,11 +424,6 @@ public class AdminController {
 
     private static String teacherSnapshot(Teacher t) {
         return "name=" + t.getFullName() + "; email=" + nz(t.getEmail()) + "; phone=" + nz(t.getPhone());
-    }
-
-    private static String studentSnapshot(Student s) {
-        return "name=" + s.getFullName() + "; adm=" + nz(s.getAdmissionNumber()) + "; gender=" + nz(s.getGender())
-                + "; parentContact=" + nz(s.getParentContact());
     }
 
     private static String nz(String v) { return v == null ? "" : v; }

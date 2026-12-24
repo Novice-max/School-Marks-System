@@ -51,15 +51,20 @@ public class User {
     public String getDisplayName() {
         if (teacher != null) return teacher.getFullName();
         if (fullName != null && !fullName.isBlank()) return fullName;
-        return role == Role.SUPERADMIN ? "Super Admin" : "Administrator";
+        if (role == Role.SUPERADMIN) return "Super Admin";
+        return role == Role.SECRETARY ? "Secretary" : "Administrator";
     }
 
     /**
      * HEADTEACHER = a teacher's own login with admin powers added
      * (assignments, exams, teacher profiles, reports). Exactly one at a time,
      * chosen by the superadmin. Never sees the audit log.
+     *
+     * SECRETARY = school office. Runs student records (admissions, profiles,
+     * guardians, leaving) and prints reports; sees marks read-only. No teachers,
+     * exams, assignments or mark editing.
      */
     public enum Role {
-        SUPERADMIN, ADMIN, HEADTEACHER, TEACHER
+        SUPERADMIN, ADMIN, HEADTEACHER, TEACHER, SECRETARY
     }
 }

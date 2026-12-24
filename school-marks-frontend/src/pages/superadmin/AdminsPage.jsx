@@ -13,7 +13,7 @@ export default function AdminsPage() {
 
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading]   = useState(true);
-  const [form, setForm]         = useState({ fullName: '', username: '' });
+  const [form, setForm]         = useState({ fullName: '', username: '', role: 'ADMIN' });
   const [saving, setSaving]     = useState(false);
   const [busyId, setBusyId]     = useState(null);
   const [creds, setCreds]       = useState(null);   // { username, tempPassword, fullName, reset }
@@ -33,9 +33,9 @@ export default function AdminsPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      const { data } = await createAdmin({ fullName: form.fullName.trim(), username: form.username.trim() });
+      const { data } = await createAdmin({ fullName: form.fullName.trim(), username: form.username.trim(), role: form.role });
       setCreds({ ...data, reset: false });
-      setForm({ fullName: '', username: '' });
+      setForm({ fullName: '', username: '', role: form.role });
       load();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Could not create admin');
@@ -90,20 +90,26 @@ export default function AdminsPage() {
   };
 
   const supers = accounts.filter(a => a.role === 'SUPERADMIN');
-  const admins = accounts.filter(a => a.role === 'ADMIN');
+  const admins = accounts.filter(a => a.role === 'ADMIN' || a.role === 'SECRETARY');
 
   return (
     <div>
       <PageHeader
         eyebrow="Chain of command"
         title="Admins"
-        subtitle="Register school administrators and control their access. Deactivation takes effect on their next click."
+        subtitle="Register school administrators and the office secretary, and control their access. Deactivation takes effect on their next click."
       />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 16, alignItems: 'start' }}>
         {/* ── Register ── */}
-        <Panel title="Register an admin">
+        <Panel title="Register an account">
           <form onSubmit={submit} style={{ display: 'grid', gap: 14 }}>
+            <Field label="Account type">
+              <select style={input} value={form.role} onChange={e => setForm({ ...form, role: e.target.value })}>
+                <option value="ADMIN">Admin</option>
+                <option value="SECRETARY">Secretary (school office)</option>
+              </select>
+            </Field>
             <Field label="Full name">
               <input style={input} value={form.fullName} required minLength={2} maxLength={80}
                 placeholder="e.g. Grace Wanjiku"
@@ -117,9 +123,11 @@ export default function AdminsPage() {
             <div style={{ fontSize: 12.5, color: t.textMuted, background: th.goldSoft, border: `1px solid ${th.goldLine}`,
                           borderRadius: 8, padding: '10px 12px', lineHeight: 1.5 }}>
               A random temporary password is generated and shown <strong>once</strong>. They must change it on first sign-in.
-              Admins can manage teachers, students, classes, exams and reports, but not other admins, subjects or this log.
+              {form.role === 'SECRETARY'
+                ? 'The secretary admits learners, keeps their records and guardians, marks leavers and prints reports. She sees marks but can\'t change them, and has no access to teachers, exams or assignments.'
+                : 'Admins can manage teachers, students, classes, exams and reports, but not other admins, subjects or this log.'}
             </div>
-            <Button type="submit" disabled={saving}><UserPlus size={15} /> {saving ? 'Creating…' : 'Create admin'}</Button>
+            <Button type="submit" disabled={saving}><UserPlus size={15} /> {saving ? 'Creating…' : form.role === 'SECRETARY' ? 'Create secretary' : 'Create admin'}</Button>
           </form>
         </Panel>
 
@@ -134,14 +142,17 @@ export default function AdminsPage() {
           ))}
 
           {!loading && admins.length === 0 && (
-            <Empty>No admins yet. Register the first one on the left.</Empty>
+            <Empty>No admin or secretary accounts yet. Register the first one on the left.</Empty>
           )}
 
           {admins.map(a => (
             <AccountRow key={a.userId} a={a} th={th}
-              badge={a.isActive
-                ? <Pill color={t.successText} bg={t.successBg}>Active</Pill>
-                : <Pill color={t.danger} bg={t.dangerBg}>Deactivated</Pill>}
+              badge={<>
+                {a.role === 'SECRETARY' && <Pill color={t.infoText} bg={t.infoBg}>Secretary</Pill>}
+                {a.isActive
+                  ? <Pill color={t.successText} bg={t.successBg}>Active</Pill>
+                  : <Pill color={t.danger} bg={t.dangerBg}>Deactivated</Pill>}
+              </>}
               editing={editing?.userId === a.userId ? editing : null}
               onEditChange={v => setEditing({ ...editing, fullName: v })}
               onEditSave={saveName}

@@ -1,6 +1,12 @@
 import { useEffect, useState, useMemo } from 'react';
-import { getClasses, createStudent, getAcademicYears } from '../../api/client';
+import {
+  getClasses, getAcademicYears, getStudentsByClass, searchStudents, getStudentProfile, admitStudent,
+  updateStudent, markStudentLeft, reactivateStudent, getLatestMarks, getNextAdmissionNumber,
+} from '../../api/client';
 import api from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
+import { canWriteRecords, canEditMarks } from '../../utils/roles';
+import GuardiansSection from '../../components/records/GuardiansSection';
 import { usePageStyles } from '../../styles/pageStyles';
 import Avatar from '../../components/Avatar';
 import SlideOutPanel from '../../components/SlideOutPanel';
@@ -36,6 +42,26 @@ const gradeColor = (g) => {
   return '#aaa';
 };
 
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Nairobi' }); // YYYY-MM-DD
+
+const EMPTY_FORM = {
+  firstName: '', lastName: '', admissionNumber: '', gender: 'Male', dateOfBirth: '',
+  admissionDate: '', kemisUli: '', assessmentNumber: '', birthCertificateNumber: '', previousSchool: '',
+};
+
+const statusOf = (st) => st.status === 'GRADUATED' ? 'Graduated' : st.status === 'LEFT' ? 'Left'
+                       : st.isActive === false ? 'Left' : 'Active';
+
+const ageOn = (dob) => {
+  if (!dob) return '';
+  const d = new Date(dob), n = new Date();
+  let a = n.getFullYear() - d.getFullYear();
+  if (n.getMonth() < d.getMonth() || (n.getMonth() === d.getMonth() && n.getDate() < d.getDate())) a--;
+  return ` (${a} yrs)`;
+};
+
+const OUTCOME = { IN_PROGRESS: 'Current', PROMOTED: 'Promoted', REPEATED: 'Repeated', GRADUATED: 'Graduated', LEFT: 'Left' };
+
 const calculateGrade = (score) => {
   const s = parseInt(score);
   if (isNaN(s) || score === '' || score == null) return '';
@@ -48,6 +74,9 @@ const calculateGrade = (score) => {
 export default function StudentsPage() {
   const s = usePageStyles();
   const t = s.tokens;
+  const { user } = useAuth();
+  const canWrite    = canWriteRecords(user);   // secretary, admin, superadmin
+  const marksEditor = canEditMarks(user);      // admin side only; the secretary sees marks read-only
 
   const [classes,      setClasses]      = useState([]);
   const [students,     setStudents]     = useState([]);
@@ -57,10 +86,8 @@ export default function StudentsPage() {
   const [toggling,     setToggling]     = useState(null);
   const [showInactive, setShowInactive] = useState(false);
   const [search,       setSearch]       = useState('');
-  const [form, setForm] = useState({
-    firstName: '', lastName: '', admissionNumber: '',
-    gender: 'Male', dateOfBirth: '', parentContact: ''
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [suggestedAdm, setSuggestedAdm] = useState('');
 
   /* ─── Global search ─── */
   const [globalResults,  setGlobalResults]  = useState([]);
@@ -69,6 +96,7 @@ export default function StudentsPage() {
 
   /* ─── Panel: student info ─── */
   const [panelStudent, setPanelStudent] = useState(null);
+  const [profile,      setProfile]      = useState(null);   // { guardians, enrollments, statusLabel }
   const [editData,     setEditData]     = useState(null);
   const [editLoading,  setEditLoading]  = useState(false);
 
@@ -106,10 +134,16 @@ export default function StudentsPage() {
       .catch(() => toast.error('Failed to load classes'));
   }, []);
 
+  const loadSuggestion = () => {
+    if (!canWrite) return;
+    getNextAdmissionNumber().then(r => setSuggestedAdm(r.data.admissionNumber)).catch(() => {});
+  };
+  useEffect(loadSuggestion, [canWrite]);
+
   const loadStudents = (classId) => {
     if (!classId) return;
     setPageLoading(true);
-    api.get(`/admin/students/class/${classId}`)
+    getStudentsByClass(classId)
       .then(r => setStudents(r.data))
       .catch(() => toast.error('Failed to load students'))
       .finally(() => setPageLoading(false));
@@ -123,7 +157,7 @@ export default function StudentsPage() {
     if (selClass || search.trim().length < 2) { setIsGlobalSearch(false); setGlobalResults([]); return; }
     setIsGlobalSearch(true); setGlobalLoading(true);
     const timer = setTimeout(() => {
-      api.get(`/admin/students/search?q=${encodeURIComponent(search.trim())}`)
+      searchStudents(search.trim())
         .then(r => setGlobalResults(r.data))
         .catch(() => setGlobalResults([]))
         .finally(() => setGlobalLoading(false));
@@ -131,25 +165,48 @@ export default function StudentsPage() {
     return () => clearTimeout(timer);
   }, [search, selClass]);
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const submit = async (e, confirmDuplicate = false) => {
+    e?.preventDefault();
     if (!selClass) { toast.error('Select a class first'); return; }
     setLoading(true);
     try {
-      await createStudent({ ...form, classRoom: { classId: Number(selClass) }, dateOfBirth: form.dateOfBirth || null });
-      toast.success('Student added'); loadStudents(selClass);
-      setForm({ firstName: '', lastName: '', admissionNumber: '', gender: 'Male', dateOfBirth: '', parentContact: '' });
-    } catch (err) { toast.error(err.response?.data?.message || 'Failed to add student'); }
+      const body = { ...form, classId: Number(selClass), admissionNumber: form.admissionNumber.trim() || suggestedAdm,
+                     admissionDate: form.admissionDate || today(), confirmDuplicate };
+      const { data } = await admitStudent(body);
+      toast.success(`${data.firstName} ${data.lastName} admitted — No. ${data.admissionNumber}`);
+      setForm(EMPTY_FORM);
+      loadStudents(selClass);
+      loadSuggestion();
+      openPanel(data);   // straight on to the guardians
+    } catch (err) {
+      const dup = err.response?.status === 409 ? err.response.data?.duplicates : null;
+      if (dup?.length) {
+        const list = dup.map(d => `• ${d.fullName} — No. ${d.admissionNumber}, ${d.className || '—'}, born ${d.dateOfBirth || 'unknown'} (${d.status})`).join('\n');
+        if (window.confirm(`A learner with this name is already on record:\n\n${list}\n\nIs this a different child? OK = admit anyway.`)) {
+          setLoading(false);
+          return submit(null, true);
+        }
+      } else {
+        toast.error(err.response?.data?.message || 'Failed to admit learner');
+      }
+    }
     finally { setLoading(false); }
   };
 
   const toggleActive = async (st, e) => {
-    e.stopPropagation();
-    const action = st.isActive !== false ? 'deactivate' : 'activate';
-    if (!window.confirm(`${action === 'deactivate' ? 'Deactivate' : 'Reactivate'} ${st.firstName} ${st.lastName}?`)) return;
+    e?.stopPropagation();
+    const leaving = st.isActive !== false;
+    if (!window.confirm(leaving
+      ? `Mark ${st.firstName} ${st.lastName} as LEFT the school today?\n\nTheir marks and records are kept.`
+      : `Reactivate ${st.firstName} ${st.lastName}? (Only for a leaving recorded by mistake this year.)`)) return;
     setToggling(st.studentId);
-    try { await api.post(`/admin/students/${st.studentId}/${action}`); toast.success(`Student ${action}d`); if (selClass) loadStudents(selClass); }
-    catch (err) { toast.error(err.response?.data?.message || err.response?.data || `Failed to ${action} student`); }
+    try {
+      if (leaving) await markStudentLeft(st.studentId); else await reactivateStudent(st.studentId);
+      toast.success(leaving ? 'Marked as left' : 'Reactivated');
+      if (selClass) loadStudents(selClass);
+      if (panelStudent?.studentId === st.studentId) refreshProfile(st.studentId);
+    }
+    catch (err) { toast.error(err.response?.data?.message || 'Could not update'); }
     finally { setToggling(null); }
   };
 
@@ -167,29 +224,41 @@ export default function StudentsPage() {
       .finally(() => setEditMarksLoading(false));
   };
 
+  const editFrom = (st) => ({
+    firstName: st.firstName, lastName: st.lastName,
+    admissionNumber: st.admissionNumber, gender: st.gender || 'Male',
+    dateOfBirth: st.dateOfBirth || '', admissionDate: st.admissionDate || '',
+    kemisUli: st.kemisUli || '', assessmentNumber: st.assessmentNumber || '',
+    birthCertificateNumber: st.birthCertificateNumber || '', previousSchool: st.previousSchool || '',
+    parentContact: st.parentContact || '',
+  });
+
+  const refreshProfile = (studentId) =>
+    getStudentProfile(studentId)
+      .then(r => { setProfile(r.data); setPanelStudent(r.data.student); setEditData(editFrom(r.data.student)); })
+      .catch(() => toast.error('Failed to load the learner\'s record'));
+
   const openPanel = (st) => {
     setPanelStudent(st);
-    setEditData({
-      firstName: st.firstName, lastName: st.lastName,
-      admissionNumber: st.admissionNumber, gender: st.gender || 'Male',
-      parentContact: st.parentContact || '',
-    });
+    setProfile(null);
+    setEditData(editFrom(st));
+    refreshProfile(st.studentId);
 
     // Load latest marks (read-only display)
     setMarksData(null);
     setMarksLoading(true);
-    api.get(`/admin/students/${st.studentId}/latest-marks`)
+    getLatestMarks(st.studentId)
       .then(r => setMarksData(r.data))
       .catch(() => setMarksData(null))
       .finally(() => setMarksLoading(false));
 
-    // Reset editor and load exams
+    // Reset editor and load exams (marks editors only)
     setExamsList([]);
     setSelectedEditExam('');
     setEditMarksData([]);
     setEditMarksScores({});
     const classId = st.classRoom?.classId;
-    if (classId) {
+    if (classId && marksEditor) {
       api.get(`/teacher/exams/class/${classId}`)
         .then(r => setExamsList(r.data))
         .catch(() => setExamsList([]));
@@ -208,7 +277,7 @@ export default function StudentsPage() {
         `/admin/marks/student/${panelStudent.studentId}/exam/${selectedEditExam}`, updates);
       toast.success(res.data?.message || 'Marks saved');
       // Refresh latest marks display
-      api.get(`/admin/students/${panelStudent.studentId}/latest-marks`)
+      getLatestMarks(panelStudent.studentId)
         .then(r => setMarksData(r.data)).catch(() => {});
     } catch {
       toast.error('Failed to save marks');
@@ -220,11 +289,11 @@ export default function StudentsPage() {
   const saveEdit = async () => {
     setEditLoading(true);
     try {
-      await api.put(`/admin/students/${panelStudent.studentId}`, editData);
-      toast.success('Student updated');
+      await updateStudent(panelStudent.studentId, editData);
+      toast.success('Record updated');
       if (selClass) loadStudents(selClass);
-      setPanelStudent(prev => ({ ...prev, ...editData }));
-    } catch { toast.error('Failed to update student'); }
+      refreshProfile(panelStudent.studentId);
+    } catch (err) { toast.error(err.response?.data?.message || 'Failed to update the record'); }
     finally { setEditLoading(false); }
   };
 
@@ -258,19 +327,40 @@ export default function StudentsPage() {
               <div>
                 <div style={{ fontSize: 18, fontWeight: 700, color: t.text }}>{panelStudent.firstName} {panelStudent.lastName}</div>
                 <div style={{ fontSize: 13, color: t.textFaint }}>Adm #{panelStudent.admissionNumber}</div>
-                <span style={{ ...s.badge, marginTop: 4, display: 'inline-block', ...(panelStudent.isActive !== false ? s.statusActive : s.statusInactive) }}>
-                  {panelStudent.isActive !== false ? 'Active' : 'Inactive'}
+                <span style={{ ...s.badge, marginTop: 4, display: 'inline-block',
+                  ...(statusOf(panelStudent) === 'Active' ? s.statusActive
+                    : statusOf(panelStudent) === 'Graduated' ? { background: t.infoBg, color: t.infoText } : s.statusInactive) }}>
+                  {profile?.statusLabel || statusOf(panelStudent)}
                 </span>
               </div>
             </div>
 
             {/* ── Info rows ── */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20 }}>
-              <InfoRow label="Gender"         value={panelStudent.gender || '—'}                                         tokens={t} />
-              <InfoRow label="Date of Birth"  value={panelStudent.dateOfBirth || '—'}                                   tokens={t} />
-              <InfoRow label="Parent Contact" value={panelStudent.parentContact || '—'}                                  tokens={t} />
-              <InfoRow label="Class"          value={panelStudent.classRoom ? classLabel(panelStudent.classRoom) : '—'} tokens={t} />
+              <InfoRow label="Class"            value={panelStudent.classRoom ? classLabel(panelStudent.classRoom) : '—'} tokens={t} />
+              <InfoRow label="Gender"           value={panelStudent.gender || '—'}                                       tokens={t} />
+              <InfoRow label="Date of Birth"    value={panelStudent.dateOfBirth ? panelStudent.dateOfBirth + ageOn(panelStudent.dateOfBirth) : '—'} tokens={t} />
+              <InfoRow label="Admitted"         value={panelStudent.admissionDate || '—'}                                tokens={t} />
+              <InfoRow label="KEMIS No. (ULI)"  value={panelStudent.kemisUli || '—'}                                     tokens={t} />
+              <InfoRow label="Assessment No."   value={panelStudent.assessmentNumber || '—'}                             tokens={t} />
+              <InfoRow label="Birth Cert. No."  value={panelStudent.birthCertificateNumber || '—'}                       tokens={t} />
+              <InfoRow label="Previous School"  value={panelStudent.previousSchool || '—'}                               tokens={t} />
+              {panelStudent.parentContact && (
+                <InfoRow label="Parent Contact (old)" value={panelStudent.parentContact}                                 tokens={t} />
+              )}
             </div>
+
+            {/* ── Guardians ── */}
+            {profile ? (
+              <GuardiansSection
+                studentId={panelStudent.studentId}
+                studentName={panelStudent.firstName}
+                guardians={profile.guardians}
+                canWrite={canWrite}
+                onChanged={() => refreshProfile(panelStudent.studentId)} />
+            ) : (
+              <div style={{ fontSize: 13, color: t.textFaint, marginBottom: 20 }}>Loading record…</div>
+            )}
 
             {/* ════════════════════════════
                 ── 1. LATEST EXAM (read-only) ──
@@ -311,9 +401,9 @@ export default function StudentsPage() {
             </div>
 
             {/* ════════════════════════════
-                ── 2. MARKS EDITOR ──
+                ── 2. MARKS EDITOR (admin side only) ──
                 ════════════════════════════ */}
-            <div style={{
+            {marksEditor && <div style={{
               border: `1.5px solid ${t.border}`,
               borderRadius: 14,
               overflow: 'hidden',
@@ -463,27 +553,50 @@ export default function StudentsPage() {
                   </div>
                 )}
               </div>
-            </div>
+            </div>}
+
+            {/* ── Class history ── */}
+            {profile?.enrollments?.length > 0 && (
+              <div style={{ borderTop: `1px solid ${t.border}`, paddingTop: 16, marginBottom: 20 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: t.textMuted, marginBottom: 10 }}>Class history</div>
+                {profile.enrollments.map((e, i) => (
+                  <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '6px 0',
+                                        borderBottom: `1px solid ${t.border}`, fontSize: 13 }}>
+                    <span style={{ color: t.text }}>{e.academicYear} · {e.className}</span>
+                    <span style={{ color: e.outcome === 'LEFT' ? t.danger : t.textMuted }}>
+                      {OUTCOME[e.outcome] || e.outcome}{e.endDate ? ` · ${e.endDate}` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* ════════════════════
                 ── 3. EDIT DETAILS ──
                 ════════════════════ */}
-            <div style={{ border: `1.5px solid ${t.border}`, borderRadius: 14, overflow: 'hidden', marginBottom: 8 }}>
+            {canWrite && <div style={{ border: `1.5px solid ${t.border}`, borderRadius: 14, overflow: 'hidden', marginBottom: 8 }}>
               <div style={{ padding: '11px 16px', background: t.rowAlt, borderBottom: `1px solid ${t.border}` }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: t.textMuted }}>👤 Edit Details</span>
               </div>
               <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {[
-                  { key: 'firstName',       label: 'First Name'     },
-                  { key: 'lastName',        label: 'Last Name'      },
-                  { key: 'admissionNumber', label: 'Admission No.'  },
-                  { key: 'parentContact',   label: 'Parent Contact' },
+                  { key: 'firstName',              label: 'First Name'      },
+                  { key: 'lastName',               label: 'Last Name'       },
+                  { key: 'admissionNumber',        label: 'Admission No.'   },
+                  { key: 'dateOfBirth',            label: 'Date of Birth',   type: 'date' },
+                  { key: 'admissionDate',          label: 'Admission Date',  type: 'date' },
+                  { key: 'kemisUli',               label: 'KEMIS No. (ULI)' },
+                  { key: 'assessmentNumber',       label: 'Assessment No.'  },
+                  { key: 'birthCertificateNumber', label: 'Birth Certificate No.' },
+                  { key: 'previousSchool',         label: 'Previous School' },
+                  { key: 'parentContact',          label: 'Parent Contact (old field — use Guardians)' },
                 ].map(f => (
                   <div key={f.key}>
                     <label style={{ fontSize: 11, fontWeight: 600, color: t.textMuted, marginBottom: 4, display: 'block', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       {f.label}
                     </label>
                     <input
+                      type={f.type || 'text'}
                       style={{ ...s.input, width: '100%', boxSizing: 'border-box' }}
                       value={editData[f.key]}
                       onChange={e => setEditData({ ...editData, [f.key]: e.target.value })}
@@ -501,8 +614,16 @@ export default function StudentsPage() {
                   onClick={saveEdit} disabled={editLoading}>
                   {editLoading ? 'Saving...' : '💾 Save Changes'}
                 </button>
+                {panelStudent.status !== 'GRADUATED' && (
+                  <button
+                    style={{ ...(panelStudent.isActive !== false ? s.removeBtn : s.editBtn), width: '100%', padding: '10px 14px' }}
+                    disabled={toggling === panelStudent.studentId}
+                    onClick={(e) => toggleActive(panelStudent, e)}>
+                    {panelStudent.isActive !== false ? '🚪 Mark as left the school' : '↩️ Reactivate (left by mistake)'}
+                  </button>
+                )}
               </div>
-            </div>
+            </div>}
 
           </div>
         )}
@@ -530,7 +651,7 @@ export default function StudentsPage() {
            globalResults.length === 0 ? <p style={s.empty}>No students found matching "{search}"</p> : (
             <div style={s.tableWrap}>
               <table style={{ ...s.table, minWidth: 600 }}>
-                <thead><tr>{['#','Student','Adm No.','Class','Gender',''].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+                <thead><tr>{['#','Student','Adm No.','Class','Gender','Status'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
                 <tbody>
                   {globalResults.map((st, i) => (
                     <tr key={st.studentId} onClick={() => openPanel(st)}
@@ -547,12 +668,7 @@ export default function StudentsPage() {
                       <td style={s.td}>{st.admissionNumber}</td>
                       <td style={s.td}><span style={{ ...s.badge, background: t.infoBg, color: t.infoText }}>{st.classRoom ? shortClassLabel(st.classRoom) : '—'}</span></td>
                       <td style={s.td}>{st.gender}</td>
-                      <td style={{ ...s.td, width: 50 }}>
-                        <button style={{ padding: '5px 8px', border: `1.5px solid ${t.dangerBorder}`, borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 12, background: 'transparent', color: t.danger }}
-                          onClick={(e) => toggleActive(st, e)} disabled={toggling === st.studentId}>
-                          {toggling === st.studentId ? '...' : '🚫'}
-                        </button>
-                      </td>
+                      <td style={s.td}>{statusOf(st)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -575,22 +691,29 @@ export default function StudentsPage() {
       )}
 
       {/* ══════ ADD STUDENT FORM ══════ */}
-      {selClass && !showGlobalMode && (
+      {selClass && !showGlobalMode && canWrite && (
         <div style={s.card}>
-          <h3 style={s.cardTitle}>Add Student</h3>
+          <h3 style={s.cardTitle}>Admit a Learner</h3>
           <form onSubmit={submit} style={s.form}>
             <div style={s.grid}>
               {[
-                { key: 'firstName', label: 'First Name', type: 'text', req: true },
-                { key: 'lastName', label: 'Last Name', type: 'text', req: true },
-                { key: 'admissionNumber', label: 'Admission No.', type: 'text', req: true },
-                { key: 'parentContact', label: 'Parent Contact', type: 'text', req: false },
+                { key: 'firstName', label: 'First Name *', type: 'text', req: true },
+                { key: 'lastName', label: 'Last Name *', type: 'text', req: true },
+                { key: 'admissionNumber', label: 'Admission No.', type: 'text', req: false,
+                  placeholder: suggestedAdm ? `${suggestedAdm} (next free)` : '',
+                  hint: 'Leave empty to use the next free number' },
                 { key: 'dateOfBirth', label: 'Date of Birth', type: 'date', req: false },
+                { key: 'admissionDate', label: 'Admission Date', type: 'date', req: false, hint: 'Empty = today' },
+                { key: 'kemisUli', label: 'KEMIS No. (ULI)', type: 'text', req: false },
+                { key: 'assessmentNumber', label: 'Assessment No.', type: 'text', req: false },
+                { key: 'birthCertificateNumber', label: 'Birth Certificate No.', type: 'text', req: false },
+                { key: 'previousSchool', label: 'Previous School', type: 'text', req: false },
               ].map(f => (
                 <div key={f.key} style={s.field}>
                   <label style={s.label}>{f.label}</label>
-                  <input style={s.input} type={f.type} value={form[f.key]}
+                  <input style={s.input} type={f.type} value={form[f.key]} placeholder={f.placeholder}
                     onChange={e => setForm({ ...form, [f.key]: e.target.value })} required={f.req} />
+                  {f.hint && <span style={{ fontSize: 11, color: t.textFaint }}>{f.hint}</span>}
                 </div>
               ))}
               <div style={s.field}>
@@ -600,7 +723,8 @@ export default function StudentsPage() {
                 </select>
               </div>
             </div>
-            <button style={s.btn} type="submit" disabled={loading}>{loading ? 'Adding...' : '+ Add Student'}</button>
+            <div style={{ fontSize: 12, color: t.textFaint }}>After admitting, the learner's record opens so you can add parents / guardians.</div>
+            <button style={s.btn} type="submit" disabled={loading}>{loading ? 'Admitting...' : '+ Admit Learner'}</button>
           </form>
         </div>
       )}
@@ -612,14 +736,14 @@ export default function StudentsPage() {
             <h3 style={{ ...s.cardTitle, marginBottom: 0 }}>Students ({filtered.length})</h3>
             <label style={{ fontSize: 13, color: t.textMuted, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
               <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} />
-              Show deactivated
+              Show leavers &amp; graduates
             </label>
           </div>
           {pageLoading ? <TableSkeleton rows={6} cols={5} /> :
-           filtered.length === 0 ? <p style={s.empty}>{search ? 'No students match your search.' : 'No students yet. Add one above.'}</p> : (
+           filtered.length === 0 ? <p style={s.empty}>{search ? 'No students match your search.' : canWrite ? 'No students yet. Admit one above.' : 'No students in this class.'}</p> : (
             <div style={s.tableWrap}>
               <table style={{ ...s.table, minWidth: 600 }}>
-                <thead><tr>{['#','Student','Adm No.','Gender','Parent Contact',''].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+                <thead><tr>{['#','Student','Adm No.','Gender','Parent Contact', ...(canWrite ? [''] : [])].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
                 <tbody>
                   {filtered.map((st, i) => (
                     <tr key={st.studentId} onClick={() => openPanel(st)}
@@ -639,18 +763,18 @@ export default function StudentsPage() {
                       <td style={s.td}>{st.admissionNumber}</td>
                       <td style={s.td}>{st.gender}</td>
                       <td style={s.td}>{st.parentContact || '—'}</td>
-                      <td style={{ ...s.td, width: 50 }}>
+                      {canWrite && <td style={{ ...s.td, width: 50 }}>
                         <button style={{
                             padding: '5px 8px', border: '1.5px solid', borderRadius: 6,
                             cursor: 'pointer', fontWeight: 600, fontSize: 12, background: 'transparent',
                             color: st.isActive !== false ? t.danger : t.successText,
                             borderColor: st.isActive !== false ? t.dangerBorder : t.successBorder,
                           }}
-                          onClick={(e) => toggleActive(st, e)} disabled={toggling === st.studentId}
-                          title={st.isActive !== false ? 'Deactivate' : 'Activate'}>
-                          {toggling === st.studentId ? '...' : st.isActive !== false ? '🚫' : '✅'}
+                          onClick={(e) => toggleActive(st, e)} disabled={toggling === st.studentId || st.status === 'GRADUATED'}
+                          title={st.isActive !== false ? 'Mark as left' : 'Reactivate'}>
+                          {toggling === st.studentId ? '...' : st.isActive !== false ? '🚪' : '↩️'}
                         </button>
-                      </td>
+                      </td>}
                     </tr>
                   ))}
                 </tbody>
