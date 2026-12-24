@@ -11,6 +11,7 @@ set -Eeuo pipefail
 R2_BUCKET="${R2_BUCKET:-santa-ana-backups}"
 MIN_STUDENTS="${MIN_STUDENTS:-100}"      # fewer rows than this = wrong or damaged database
 HC_PING_URL="${HC_PING_URL:-}"           # optional healthchecks.io URL for alerts
+PUSH_URL="${PUSH_URL:-}"                 # optional heartbeat URL (e.g. StatusCake Push), called on success only
 
 export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
 export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
@@ -81,3 +82,4 @@ REMOTE_BYTES=$(timeout 120 aws s3api head-object --bucket "$R2_BUCKET" --key "da
 MSG="OK $NAME students=$STUDENTS dump=${DUMP_BYTES}B encrypted=${ENC_BYTES}B"
 echo "$MSG"
 ping_hc "" "$MSG"
+if [ -n "$PUSH_URL" ]; then curl -fsS -m 10 --retry 3 "$PUSH_URL" >/dev/null || echo "backup: warning, heartbeat ping failed" >&2; fi
