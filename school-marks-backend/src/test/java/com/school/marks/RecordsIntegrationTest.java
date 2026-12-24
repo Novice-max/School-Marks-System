@@ -1,0 +1,310 @@
+package com.school.marks;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.school.marks.model.*;
+import com.school.marks.repository.*;
+import com.school.marks.security.JwtUtil;
+import com.school.marks.service.AuthService;
+import com.school.marks.service.EnrollmentService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Records stage 1 through the real security chain (JWT → role rules → controller).
+ * Same rules as PromotionIntegrationTest: needs TEST_DATABASE_URL, wipes that database.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@EnabledIfEnvironmentVariable(named = "TEST_DATABASE_URL", matches = ".+")
+class RecordsIntegrationTest {
+
+    @DynamicPropertySource
+    static void db(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url", () -> System.getenv("TEST_DATABASE_URL"));
+        r.add("spring.datasource.username", () -> System.getenv().getOrDefault("TEST_DATABASE_USERNAME", "postgres"));
+        r.add("spring.datasource.password", () -> System.getenv().getOrDefault("TEST_DATABASE_PASSWORD", ""));
+        r.add("spring.jpa.hibernate.ddl-auto", () -> "create");
+        r.add("jwt.secret", () -> "cmVjb3Jkcy10ZXN0LXNlY3JldC1yZWNvcmRzLXRlc3Qtc2VjcmV0LXJlY29yZHMtdGVzdC1zZWNyZXQtNjRiIQ==");
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired JwtUtil jwt;
+    @Autowired PasswordEncoder encoder;
+    @Autowired UserRepository userRepo;
+    @Autowired TeacherRepository teacherRepo;
+    @Autowired AcademicYearRepository yearRepo;
+    @Autowired ClassRoomRepository classRepo;
+    @Autowired StudentRepository studentRepo;
+    @Autowired EnrollmentService enrollments;
+
+    String secretary, admin, head, teacher, superadmin;
+    ClassRoom g4;
+    Student existing;
+
+    @BeforeEach
+    void seed() {
+        jdbc.execute("TRUNCATE student_guardians, guardians, marks, exams, teacher_subject_assignments, student_enrollments, "
+                + "students, classes, academic_years, subjects, audit_log, users, teachers RESTART IDENTITY CASCADE");
+        jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_enrollment_one_open ON student_enrollments (student_id) WHERE outcome = 'IN_PROGRESS'");
+        jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_student_guardians_one_primary ON student_guardians (student_id) WHERE is_primary");
+
+        yearRepo.save(AcademicYear.builder().academicYear("2027").isCurrent(true).build());
+        g4 = classRepo.save(ClassRoom.builder().gradeLevel(4).levelType("upper_primary").academicYear("2027").build());
+        existing = studentRepo.save(Student.builder().firstName("Mary").lastName("Wanjiru").admissionNumber("1117")
+                .gender("Female").dateOfBirth(java.time.LocalDate.of(2017, 3, 4)).classRoom(g4).build());
+        enrollments.enrollNew(existing, g4);
+
+        secretary  = token(user("office", User.Role.SECRETARY, null));
+        admin      = token(user("admin1", User.Role.ADMIN, null));
+        superadmin = token(user("boss", User.Role.SUPERADMIN, null));
+        Teacher t = teacherRepo.save(Teacher.builder().firstName("Ann").lastName("Head").email("h@x.ke").build());
+        head       = token(user("head", User.Role.HEADTEACHER, t));
+        Teacher t2 = teacherRepo.save(Teacher.builder().firstName("Tom").lastName("Teach").email("t@x.ke").build());
+        teacher    = token(user("teach", User.Role.TEACHER, t2));
+    }
+
+    // ── permissions ──
+
+    @Test
+    void secretaryCanReadAndWriteRecordsButNotAdminArea() throws Exception {
+        call(get("/api/records/students/class/" + g4.getClassId()), secretary).andExpect(status().isOk());
+        call(get("/api/records/students/" + existing.getStudentId()), secretary).andExpect(status().isOk());
+        call(get("/api/records/students/" + existing.getStudentId() + "/latest-marks"), secretary).andExpect(status().isOk());
+        // lists the Reports page needs
+        call(get("/api/admin/classes"), secretary).andExpect(status().isOk());
+        call(get("/api/admin/academic-years"), secretary).andExpect(status().isOk());
+        call(get("/api/admin/exams"), secretary).andExpect(status().isOk());
+        // reports: GET allowed (404/400 for a missing exam is fine, 403 is not)
+        int code = call(get("/api/reports/marklist/999"), secretary).andReturn().getResponse().getStatus();
+        assertNotEquals(403, code);
+        // everything else in the admin area: no
+        call(get("/api/admin/teachers"), secretary).andExpect(status().isForbidden());
+        call(post("/api/admin/exams/school").content("{}"), secretary).andExpect(status().isForbidden());
+        call(post("/api/admin/classes").content("{}"), secretary).andExpect(status().isForbidden());
+        call(get("/api/teacher/assignments"), secretary).andExpect(status().isForbidden());
+        call(get("/api/superadmin/overview"), secretary).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void headteacherCanLookButNotAdmitEditOrRemove() throws Exception {
+        call(get("/api/records/students/" + existing.getStudentId()), head).andExpect(status().isOk());
+        call(post("/api/records/students").content(admitBody("New", "Kid", null)), head).andExpect(status().isForbidden());
+        call(put("/api/records/students/" + existing.getStudentId()).content("{\"firstName\":\"X\"}"), head).andExpect(status().isForbidden());
+        call(post("/api/records/students/" + existing.getStudentId() + "/leave"), head).andExpect(status().isForbidden());
+        assertEquals("Mary", studentRepo.findById(existing.getStudentId()).orElseThrow().getFirstName());
+    }
+
+    @Test
+    void teacherHasNoRecordsAccess() throws Exception {
+        call(get("/api/records/students/" + existing.getStudentId()), teacher).andExpect(status().isForbidden());
+        call(get("/api/records/students/search?q=Mary"), teacher).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminAndSuperadminCanAdmit() throws Exception {
+        call(post("/api/records/students").content(admitBody("Ada", "One", null)), admin).andExpect(status().isOk());
+        call(post("/api/records/students").content(admitBody("Bob", "Two", null)), superadmin).andExpect(status().isOk());
+    }
+
+    // ── admissions ──
+
+    @Test
+    void admissionNumbersStartAtTheFloorAndCount() throws Exception {
+        JsonNode next = body(call(get("/api/records/next-admission-number"), secretary).andExpect(status().isOk()));
+        assertEquals("1137", next.get("admissionNumber").asText());   // 1117 is the max, 1118–1136 reserved
+
+        JsonNode a = body(call(post("/api/records/students").content(admitBody("Ken", "Otieno", null)), secretary)
+                .andExpect(status().isOk()));
+        assertEquals("1137", a.get("admissionNumber").asText());
+        JsonNode b = body(call(post("/api/records/students").content(admitBody("Lucy", "Akinyi", null)), secretary)
+                .andExpect(status().isOk()));
+        assertEquals("1138", b.get("admissionNumber").asText());
+
+        // A reserved Playgroup number can be typed in by hand; the suggestion is unaffected
+        call(post("/api/records/students").content(admitBody("Pg", "Child", "1118")), secretary).andExpect(status().isOk());
+        assertEquals("1139", body(call(get("/api/records/next-admission-number"), secretary)).get("admissionNumber").asText());
+
+        // Taken, or not a plain number → refused
+        call(post("/api/records/students").content(admitBody("Dup", "Num", "1137")), secretary).andExpect(status().isBadRequest());
+        call(post("/api/records/students").content(admitBody("Bad", "Num", "A-12")), secretary).andExpect(status().isBadRequest());
+
+        // Each admission starts an enrollment
+        long open = jdbc.queryForObject("SELECT count(*) FROM student_enrollments WHERE outcome='IN_PROGRESS'", Long.class);
+        assertEquals(4, open);
+    }
+
+    @Test
+    void sameNameAndBirthdayNeedsConfirmation() throws Exception {
+        String twin = json.writeValueAsString(Map.of("firstName", "mary", "lastName", "WANJIRU",
+                "dateOfBirth", "2017-03-04", "gender", "Female", "classId", g4.getClassId()));
+        JsonNode r = body(call(post("/api/records/students").content(twin), secretary).andExpect(status().isConflict()));
+        assertEquals("1117", r.get("duplicates").get(0).get("admissionNumber").asText());
+
+        String confirmed = json.writeValueAsString(Map.of("firstName", "Mary", "lastName", "Wanjiru",
+                "dateOfBirth", "2017-03-04", "gender", "Female", "classId", g4.getClassId(), "confirmDuplicate", true));
+        call(post("/api/records/students").content(confirmed), secretary).andExpect(status().isOk());
+
+        // Different birthday → no question asked
+        String other = json.writeValueAsString(Map.of("firstName", "Mary", "lastName", "Wanjiru",
+                "dateOfBirth", "2019-01-01", "gender", "Female", "classId", g4.getClassId()));
+        call(post("/api/records/students").content(other), secretary).andExpect(status().isOk());
+    }
+
+    @Test
+    void profileFieldsAreSavedAndKeptUnique() throws Exception {
+        String upd = json.writeValueAsString(Map.of("kemisUli", "ab 123 456", "assessmentNumber", "K24-001",
+                "birthCertificateNumber", "9988776", "previousSchool", "Sunrise Academy", "admissionDate", "2021-01-05"));
+        JsonNode s = body(call(put("/api/records/students/" + existing.getStudentId()).content(upd), secretary)
+                .andExpect(status().isOk()));
+        assertEquals("AB123456", s.get("kemisUli").asText());
+        assertEquals("2021-01-05", s.get("admissionDate").asText());
+
+        JsonNode other = body(call(post("/api/records/students").content(admitBody("Joy", "Nduta", null)), secretary));
+        call(put("/api/records/students/" + other.get("studentId").asText()).content("{\"kemisUli\":\"AB123456\"}"), secretary)
+                .andExpect(status().isBadRequest());
+        // changing the admission number to someone else's is refused
+        call(put("/api/records/students/" + other.get("studentId").asText()).content("{\"admissionNumber\":\"1117\"}"), secretary)
+                .andExpect(status().isBadRequest());
+
+        JsonNode prof = body(call(get("/api/records/students/" + existing.getStudentId()), head));
+        assertEquals("Active", prof.get("statusLabel").asText());
+        assertEquals("2027", prof.get("enrollments").get(0).get("academicYear").asText());
+    }
+
+    @Test
+    void leavingShowsLeftNotInactive() throws Exception {
+        call(post("/api/records/students/" + existing.getStudentId() + "/leave"), secretary).andExpect(status().isOk());
+        JsonNode prof = body(call(get("/api/records/students/" + existing.getStudentId()), secretary));
+        assertEquals("Left", prof.get("statusLabel").asText());
+        assertEquals("LEFT", prof.get("enrollments").get(0).get("outcome").asText());
+        call(post("/api/records/students/" + existing.getStudentId() + "/leave"), secretary).andExpect(status().isBadRequest());
+        call(post("/api/records/students/" + existing.getStudentId() + "/reactivate"), secretary).andExpect(status().isOk());
+        assertEquals(Student.Status.ACTIVE, studentRepo.findById(existing.getStudentId()).orElseThrow().getStatus());
+    }
+
+    // ── guardians ──
+
+    @Test
+    void siblingsShareOneGuardianRecord() throws Exception {
+        long mary = existing.getStudentId();
+        JsonNode g = body(call(post("/api/records/students/" + mary + "/guardians").content(json.writeValueAsString(
+                Map.of("fullName", "Grace Wanjiru", "phone", "0712 345 678", "relationship", "mother"))), secretary)
+                .andExpect(status().isOk()));
+        assertEquals("0712 345 678", g.get("phone").asText());
+        assertTrue(g.get("isPrimary").asBoolean());          // first guardian becomes primary
+        assertEquals("Mother", g.get("relationship").asText());
+
+        JsonNode sib = body(call(post("/api/records/students").content(admitBody("Tim", "Wanjiru", null)), secretary));
+        long tim = sib.get("studentId").asLong();
+
+        // Same phone in another format → recognised, new record refused
+        JsonNode found = body(call(get("/api/records/guardians/lookup").param("phone", "+254712345678"), secretary).andExpect(status().isOk()));
+        assertEquals("Grace Wanjiru", found.get("fullName").asText());
+        assertEquals("1117", found.get("children").get(0).get("admissionNumber").asText());
+        call(post("/api/records/students/" + tim + "/guardians").content(json.writeValueAsString(
+                Map.of("fullName", "Grace W", "phone", "712345678", "relationship", "Mother"))), secretary)
+                .andExpect(status().isBadRequest());
+
+        // Link the existing guardian instead
+        long gid = found.get("guardianId").asLong();
+        JsonNode linked = body(call(post("/api/records/students/" + tim + "/guardians").content(json.writeValueAsString(
+                Map.of("guardianId", gid, "relationship", "Mother"))), secretary).andExpect(status().isOk()));
+        assertEquals("Mary Wanjiru", linked.get("otherChildren").get(0).get("fullName").asText());
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM guardians", Long.class));
+
+        // Second guardian made primary → the first stops being primary
+        call(post("/api/records/students/" + mary + "/guardians").content(json.writeValueAsString(
+                Map.of("fullName", "Peter Kamau", "phone", "0722000111", "relationship", "Father", "isPrimary", true))), secretary)
+                .andExpect(status().isOk());
+        JsonNode prof = body(call(get("/api/records/students/" + mary), secretary));
+        assertEquals("Peter Kamau", prof.get("guardians").get(0).get("fullName").asText());
+        assertTrue(prof.get("guardians").get(0).get("isPrimary").asBoolean());
+        assertFalse(prof.get("guardians").get(1).get("isPrimary").asBoolean());
+
+        // Editing the guardian changes it for both children
+        call(put("/api/records/guardians/" + gid).content("{\"residence\":\"Ruiru\"}"), secretary).andExpect(status().isOk());
+        assertEquals("Ruiru", body(call(get("/api/records/students/" + tim), secretary)).get("guardians").get(0).get("residence").asText());
+
+        // Headteacher can't change guardians
+        call(delete("/api/records/students/" + tim + "/guardians/" + gid), head).andExpect(status().isForbidden());
+
+        // Unlinking from both children removes the guardian
+        call(delete("/api/records/students/" + tim + "/guardians/" + gid), secretary).andExpect(status().isOk());
+        call(delete("/api/records/students/" + mary + "/guardians/" + gid), secretary).andExpect(status().isOk());
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM guardians", Long.class)); // only Peter left
+        JsonNode after = body(call(get("/api/records/students/" + mary), secretary));
+        assertTrue(after.get("guardians").get(0).get("isPrimary").asBoolean());
+    }
+
+    @Test
+    void badPhoneNumbersAreRefused() throws Exception {
+        call(post("/api/records/students/" + existing.getStudentId() + "/guardians").content(json.writeValueAsString(
+                Map.of("fullName", "X Y", "phone", "12345", "relationship", "Father"))), secretary)
+                .andExpect(status().isBadRequest());
+        call(get("/api/records/guardians/lookup").param("phone", "0799999999"), secretary).andExpect(status().isNoContent());
+    }
+
+    // ── superadmin creates the secretary ──
+
+    @Test
+    void superadminCreatesSecretaryAccount() throws Exception {
+        JsonNode r = body(call(post("/api/superadmin/admins").content(json.writeValueAsString(
+                Map.of("username", "jane.office", "fullName", "Jane Office", "role", "SECRETARY"))), superadmin)
+                .andExpect(status().isOk()));
+        assertEquals("SECRETARY", r.get("role").asText());
+        assertTrue(r.get("tempPassword").asText().length() >= 8);
+        call(post("/api/superadmin/admins").content(json.writeValueAsString(
+                Map.of("username", "x.y", "fullName", "Bad Role", "role", "SUPERADMIN"))), superadmin)
+                .andExpect(status().isBadRequest());
+        call(post("/api/superadmin/admins").content(json.writeValueAsString(
+                Map.of("username", "a.b", "fullName", "Not Allowed", "role", "SECRETARY"))), admin)
+                .andExpect(status().isForbidden());
+    }
+
+    // ── helpers ──
+
+    private User user(String username, User.Role role, Teacher t) {
+        return userRepo.save(User.builder().username(username).passwordHash(encoder.encode("Passw0rd!x"))
+                .role(role).teacher(t).fullName(username).isFirstLogin(false).isActive(true).build());
+    }
+
+    private String token(User u) {
+        return jwt.generateToken(AuthService.toUserDetails(u), u.getRole().name());
+    }
+
+    private ResultActions call(MockHttpServletRequestBuilder req, String token) throws Exception {
+        return mvc.perform(req.header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON));
+    }
+
+    private JsonNode body(ResultActions r) throws Exception {
+        return json.readTree(r.andReturn().getResponse().getContentAsString());
+    }
+
+    private String admitBody(String first, String last, String adm) throws Exception {
+        Map<String, Object> m = new java.util.HashMap<>(Map.of("firstName", first, "lastName", last,
+                "gender", "Male", "classId", g4.getClassId()));
+        if (adm != null) m.put("admissionNumber", adm);
+        return json.writeValueAsString(m);
+    }
+}

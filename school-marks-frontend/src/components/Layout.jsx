@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { isAdminLike, isSuperAdmin, isHeadteacher, roleLabel } from '../utils/roles';
+import { isAdminLike, isSuperAdmin, isHeadteacher, isSecretary, roleLabel } from '../utils/roles';
 
 /* ─── nav definitions ─── */
 const adminLinks = [
@@ -28,6 +28,12 @@ const headteacherLinks = [
   { to: '/teacher',           icon: '🧑‍🏫', label: 'My Dashboard', end: true },
   { to: '/teacher/marks',     icon: '✏️', label: 'Enter Marks'           },
   { to: '/teacher/analytics', icon: '📈', label: 'My Analytics'          },
+];
+
+// The school office
+const secretaryLinks = [
+  { to: '/records',           icon: '👨‍🎓', label: 'Students', end: true },
+  { to: '/records/reports',   icon: '📄', label: 'Reports'              },
 ];
 
 // Shown at the top of the admin menu for the superadmin only
@@ -108,6 +114,7 @@ export default function Layout({ children }) {
   const location                = useLocation();
   const links                   = isSuperAdmin(user)  ? [controlRoomLink, ...adminLinks]
                                 : isHeadteacher(user) ? headteacherLinks
+                                : isSecretary(user)   ? secretaryLinks
                                 : isAdminLike(user)   ? adminLinks
                                 : teacherLinks;
 

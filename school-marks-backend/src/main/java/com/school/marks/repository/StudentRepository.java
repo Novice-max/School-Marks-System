@@ -18,4 +18,16 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
        "LOWER(s.lastName) LIKE LOWER(CONCAT('%', :q, '%')) OR " +
        "LOWER(s.admissionNumber) LIKE LOWER(CONCAT('%', :q, '%'))")
     List<Student> searchByNameOrAdmission(@Param("q") String query);
+
+    /** Highest purely numeric admission number (older non-numeric ones are ignored). */
+    @Query(value = "SELECT MAX(CAST(admission_number AS bigint)) FROM students WHERE admission_number ~ '^[0-9]{1,9}$'",
+           nativeQuery = true)
+    Long maxNumericAdmissionNumber();
+
+    @Query("SELECT s FROM Student s WHERE LOWER(TRIM(s.firstName)) = LOWER(:first) AND LOWER(TRIM(s.lastName)) = LOWER(:last)")
+    List<Student> findBySameName(@Param("first") String first, @Param("last") String last);
+
+    Optional<Student> findByKemisUli(String kemisUli);
+    Optional<Student> findByAssessmentNumber(String assessmentNumber);
+    Optional<Student> findByBirthCertificateNumber(String birthCertificateNumber);
 }

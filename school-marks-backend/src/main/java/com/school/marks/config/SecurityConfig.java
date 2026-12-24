@@ -4,6 +4,7 @@ import com.school.marks.security.JwtFilter;
 import com.school.marks.security.LoginRateLimitFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -24,14 +25,17 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.security.config.Customizer;
 
 /**
- * Role hierarchy (enforced explicitly, rule by rule):
- *   SUPERADMIN ⊃ ADMIN ⊃ (teacher endpoints, for admin tooling)
+ * Access rules (enforced explicitly, rule by rule; first match wins):
  *
- *   /api/superadmin/**  SUPERADMIN only
- *   /api/admin/**       ADMIN, SUPERADMIN
- *   /api/reports/**     ADMIN, SUPERADMIN   (teachers can no longer download reports)
- *   /api/teacher/**     TEACHER, ADMIN, SUPERADMIN — teacher reads are additionally
- *                       ownership-checked in TeacherController
+ *   /api/superadmin/**    SUPERADMIN only
+ *   GET  /api/records/**  SECRETARY, ADMIN, HEADTEACHER, SUPERADMIN
+ *   other /api/records/** SECRETARY, ADMIN, SUPERADMIN (admissions, edits, leaving, guardians —
+ *                         the headteacher can look but not change)
+ *   GET  /api/admin/classes|academic-years|exams   + SECRETARY (lists the Reports page needs)
+ *   /api/admin/**         ADMIN, HEADTEACHER, SUPERADMIN
+ *   /api/reports/**       ADMIN, HEADTEACHER, SUPERADMIN, SECRETARY (all GET downloads)
+ *   /api/teacher/**       TEACHER, HEADTEACHER, ADMIN, SUPERADMIN — teacher reads are additionally
+ *                         ownership-checked in TeacherController
  */
 @Configuration
 @EnableWebSecurity
@@ -42,6 +46,7 @@ public class SecurityConfig {
     private static final String HEADTEACHER = "HEADTEACHER";
     private static final String ADMIN      = "ADMIN";
     private static final String TEACHER    = "TEACHER";
+    private static final String SECRETARY  = "SECRETARY";
 
     private final JwtFilter jwtFilter;
     private final UserDetailsService userDetailsService;
@@ -63,7 +68,12 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/login", "/actuator/health").permitAll()
                 .requestMatchers("/api/superadmin/**").hasAuthority(SUPERADMIN)
+                .requestMatchers(HttpMethod.GET, "/api/records/**").hasAnyAuthority(SECRETARY, ADMIN, HEADTEACHER, SUPERADMIN)
+                .requestMatchers("/api/records/**").hasAnyAuthority(SECRETARY, ADMIN, SUPERADMIN)
+                .requestMatchers(HttpMethod.GET, "/api/admin/classes", "/api/admin/academic-years", "/api/admin/exams")
+                    .hasAnyAuthority(SECRETARY, ADMIN, HEADTEACHER, SUPERADMIN)
                 .requestMatchers("/api/admin/**").hasAnyAuthority(ADMIN, HEADTEACHER, SUPERADMIN)
+                .requestMatchers(HttpMethod.GET, "/api/reports/**").hasAnyAuthority(SECRETARY, ADMIN, HEADTEACHER, SUPERADMIN)
                 .requestMatchers("/api/reports/**").hasAnyAuthority(ADMIN, HEADTEACHER, SUPERADMIN)
                 .requestMatchers("/api/teacher/**").hasAnyAuthority(TEACHER, HEADTEACHER, ADMIN, SUPERADMIN)
                 .anyRequest().authenticated()
