@@ -33,10 +33,10 @@ public class RecordsService {
     private final AuditService audit;
 
     /**
-     * Lowest number the system will suggest. Numbers below it that are still
-     * free (e.g. 1118–1136, kept for Playgroup) can be typed in by hand.
+     * Optional lowest number to suggest (env ADMISSION_NUMBER_FLOOR). Not set by
+     * default: the suggestion is simply the highest number in use + 1.
      */
-    @Value("${app.records.admission-floor:1137}")
+    @Value("${app.records.admission-floor:1}")
     private long admissionFloor;
 
     // ═══════════════════════ admission numbers ═══════════════════════
