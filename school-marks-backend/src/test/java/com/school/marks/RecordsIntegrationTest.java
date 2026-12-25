@@ -130,25 +130,28 @@ class RecordsIntegrationTest {
     // ── admissions ──
 
     @Test
-    void admissionNumbersContinueFromTheHighest() throws Exception {
+    void admissionNumbersFillTheFreedNumberFirst() throws Exception {
+        // In use: 1115 and 1117. 1116 was a cancelled admission → it is offered first.
+        Student s1115 = studentRepo.save(Student.builder().firstName("A").lastName("B").admissionNumber("1115").classRoom(g4).build());
+        enrollments.enrollNew(s1115, g4);
         JsonNode next = body(call(get("/api/records/next-admission-number"), secretary).andExpect(status().isOk()));
-        assertEquals("1118", next.get("admissionNumber").asText());   // 1117 is the highest in use
+        assertEquals("1116", next.get("admissionNumber").asText());
 
         JsonNode a = body(call(post("/api/records/students").content(admitBody("Ken", "Otieno", null)), secretary)
                 .andExpect(status().isOk()));
-        assertEquals("1118", a.get("admissionNumber").asText());
+        assertEquals("1116", a.get("admissionNumber").asText());
         JsonNode b = body(call(post("/api/records/students").content(admitBody("Lucy", "Akinyi", null)), secretary)
                 .andExpect(status().isOk()));
-        assertEquals("1119", b.get("admissionNumber").asText());
-        assertEquals("1120", body(call(get("/api/records/next-admission-number"), secretary)).get("admissionNumber").asText());
+        assertEquals("1118", b.get("admissionNumber").asText());   // 1117 is taken
+        assertEquals("1119", body(call(get("/api/records/next-admission-number"), secretary)).get("admissionNumber").asText());
 
         // Taken, or not a plain number → refused
-        call(post("/api/records/students").content(admitBody("Dup", "Num", "1118")), secretary).andExpect(status().isBadRequest());
+        call(post("/api/records/students").content(admitBody("Dup", "Num", "1116")), secretary).andExpect(status().isBadRequest());
         call(post("/api/records/students").content(admitBody("Bad", "Num", "A-12")), secretary).andExpect(status().isBadRequest());
 
         // Each admission starts an enrollment
         long open = jdbc.queryForObject("SELECT count(*) FROM student_enrollments WHERE outcome='IN_PROGRESS'", Long.class);
-        assertEquals(3, open);
+        assertEquals(4, open);
     }
 
     @Test
