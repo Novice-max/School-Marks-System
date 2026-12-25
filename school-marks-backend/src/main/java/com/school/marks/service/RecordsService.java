@@ -33,10 +33,12 @@ public class RecordsService {
     private final AuditService audit;
 
     /**
-     * Optional lowest number to suggest (env ADMISSION_NUMBER_FLOOR). Not set by
-     * default: the suggestion is simply the highest number in use + 1.
+     * Where the search for a free admission number starts (env ADMISSION_NUMBER_FLOOR,
+     * default 1116). The system suggests the first unused number from here up, so a
+     * number freed by a cancelled admission (1116) is used again before 1118, 1119…
+     * Set it to 0 to always suggest highest + 1.
      */
-    @Value("${app.records.admission-floor:1}")
+    @Value("${app.records.admission-floor:1116}")
     private long admissionFloor;
 
     // ═══════════════════════ admission numbers ═══════════════════════
@@ -44,7 +46,7 @@ public class RecordsService {
     @Transactional(readOnly = true)
     public String nextAdmissionNumber() {
         Long max = studentRepository.maxNumericAdmissionNumber();
-        long n = Math.max(max == null ? 1 : max + 1, admissionFloor);
+        long n = admissionFloor > 0 ? admissionFloor : (max == null ? 1 : max + 1);
         while (studentRepository.existsByAdmissionNumber(String.valueOf(n))) n++;
         return String.valueOf(n);
     }
