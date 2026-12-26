@@ -32,8 +32,12 @@ const headteacherLinks = [
 
 // The school office
 const secretaryLinks = [
-  { to: '/records',           icon: '👨‍🎓', label: 'Students', end: true },
-  { to: '/records/reports',   icon: '📄', label: 'Reports'              },
+  { to: '/records',           icon: '🏠', label: 'Front desk', end: true },
+  { to: '/records/find',      icon: '🔎', label: 'Find a learner'        },
+  { to: '/records/admit',     icon: '➕', label: 'Admit a learner'       },
+  { to: '/records/classes',   icon: '📋', label: 'Class lists'           },
+  { section: 'Print' },
+  { to: '/records/reports',   icon: '📄', label: 'Report cards & marklists' },
 ];
 
 // Shown at the top of the admin menu for the superadmin only
@@ -521,7 +525,9 @@ export default function Layout({ children }) {
           <img src="/favicon.ico" alt="Logo" style={S.logo} />
           <div style={S.brandText}>
             <div style={S.brandName}>Santa Ana</div>
-            <div style={S.brandSub}>Academy</div>
+            <div style={isSecretary(user) ? { ...S.brandSub, color: tokens.accent, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', fontSize: 10 } : S.brandSub}>
+              {isSecretary(user) ? 'School Office' : 'Academy'}
+            </div>
           </div>
         </div>
 

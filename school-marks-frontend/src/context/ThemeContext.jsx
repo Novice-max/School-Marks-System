@@ -71,3 +71,23 @@ export function useTheme() {
   if (!ctx) throw new Error('useTheme must be used within ThemeProvider');
   return ctx;
 }
+/* ─── School office look (secretary) ───
+ * Same light/dark tokens with a teal accent, so the office side is visibly
+ * its own area. Wraps a subtree; the user's light/dark choice still applies. */
+const officeLight = {
+  accent: '#0F766E', accentHover: '#115E59', accentSubtle: '#E6F4F1',
+  surfaceAlt: '#E6F4F1', sidebarActive: '#E6F4F1',
+};
+const officeDark = {
+  accent: '#14B8A6', accentHover: '#2DD4BF', accentSubtle: '#134E4A',
+  surfaceAlt: '#134E4A', sidebarActive: '#134E4A',
+};
+
+export function OfficeTheme({ active, children }) {
+  const ctx = useTheme();
+  const value = useMemo(
+    () => (active ? { ...ctx, office: true, tokens: { ...ctx.tokens, ...(ctx.isDark ? officeDark : officeLight) } } : ctx),
+    [active, ctx],
+  );
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}

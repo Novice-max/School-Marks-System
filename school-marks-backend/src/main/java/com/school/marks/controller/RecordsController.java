@@ -34,6 +34,35 @@ public class RecordsController {
     private final ExamRepository examRepository;
     private final MarkRepository markRepository;
     private final MarkService markService;
+    private final com.school.marks.service.OfficeService office;
+
+    // ── Front desk ──
+
+    @GetMapping("/summary")
+    public Map<String, Object> summary() { return office.summary(); }
+
+    /** Active learners missing a record: guardian, birth-cert, dob, kemis, assessment */
+    @GetMapping("/missing/{key}")
+    public Map<String, Object> missing(@PathVariable String key) { return office.missing(key); }
+
+    @GetMapping("/my-activity")
+    public List<Map<String, Object>> myActivity() { return office.myActivity(8); }
+
+    /**
+     * Find a learner by name, admission number or a parent's phone number.
+     * Phone matches come first (they're exact), then name/number matches.
+     */
+    @GetMapping("/find")
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> find(@RequestParam String q) {
+        String query = q == null ? "" : q.trim();
+        if (query.length() < 2) return List.of();
+        Map<Long, Map<String, Object>> out = new LinkedHashMap<>();
+        for (Map<String, Object> m : office.byGuardianPhone(query)) out.put((Long) m.get("studentId"), m);
+        for (Student s : studentRepository.searchByNameOrAdmission(query))
+            out.putIfAbsent(s.getStudentId(), office.brief(s));
+        return new ArrayList<>(out.values());
+    }
 
     @GetMapping("/next-admission-number")
     public Map<String, String> nextAdmissionNumber() {

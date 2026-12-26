@@ -265,6 +265,44 @@ class RecordsIntegrationTest {
         call(get("/api/records/guardians/lookup").param("phone", "0799999999"), secretary).andExpect(status().isNoContent());
     }
 
+    // ── front desk ──
+
+    @Test
+    void frontDeskCountsGapsAndFindsByParentPhone() throws Exception {
+        // Mary (Grade 4): no guardian, no birth cert, has DOB, no KEMIS, no assessment
+        JsonNode sum = body(call(get("/api/records/summary"), secretary).andExpect(status().isOk()));
+        assertEquals(1, sum.get("active").asInt());
+        assertEquals("1116", sum.get("nextAdmissionNumber").asText());
+        Map<String, Integer> gaps = new java.util.HashMap<>();
+        sum.get("gaps").forEach(g -> gaps.put(g.get("key").asText(), g.get("missing").asInt()));
+        assertEquals(Map.of("guardian", 1, "birth-cert", 1, "dob", 0, "kemis", 1, "assessment", 1), gaps);
+        assertEquals(20, sum.get("completePercent").asInt());     // 1 of 5 records filled
+        assertEquals(1, sum.get("byClass").get(0).get("count").asInt());
+
+        call(post("/api/records/students/" + existing.getStudentId() + "/guardians").content(json.writeValueAsString(
+                Map.of("fullName", "Grace Wanjiru", "phone", "0712345678", "relationship", "Mother"))), secretary)
+                .andExpect(status().isOk());
+        JsonNode miss = body(call(get("/api/records/missing/guardian"), secretary).andExpect(status().isOk()));
+        assertEquals(0, miss.get("students").size());
+        miss = body(call(get("/api/records/missing/kemis"), secretary).andExpect(status().isOk()));
+        assertEquals("1117", miss.get("students").get(0).get("admissionNumber").asText());
+        call(get("/api/records/missing/nonsense"), secretary).andExpect(status().isBadRequest());
+
+        // Find by parent's phone in another format, and by name
+        JsonNode found = body(call(get("/api/records/find").param("q", "+254 712 345 678"), secretary).andExpect(status().isOk()));
+        assertEquals("Mary Wanjiru", found.get(0).get("fullName").asText());
+        assertTrue(found.get(0).get("matchedGuardian").asText().contains("Grace"));
+        found = body(call(get("/api/records/find").param("q", "wanj"), secretary).andExpect(status().isOk()));
+        assertEquals(1, found.size());
+
+        // Activity shows the secretary's own actions
+        JsonNode act = body(call(get("/api/records/my-activity"), secretary).andExpect(status().isOk()));
+        assertTrue(act.get(0).get("description").asText().contains("Grace Wanjiru"));
+
+        call(get("/api/records/summary"), teacher).andExpect(status().isForbidden());
+        call(get("/api/records/summary"), head).andExpect(status().isOk());
+    }
+
     // ── superadmin creates the secretary ──
 
     @Test
