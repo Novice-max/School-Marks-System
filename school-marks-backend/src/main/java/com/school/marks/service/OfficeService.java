@@ -61,9 +61,8 @@ public class OfficeService {
         m.put("active", count("SELECT count(*)" + ACTIVE_FROM));
         // Joined this year = an enrollment this year and none in an earlier year
         m.put("admittedThisYear", jdbc.queryForObject(
-                "SELECT count(*) FROM student_enrollments e WHERE e.academic_year = ? AND NOT EXISTS " +
-                "(SELECT 1 FROM student_enrollments p WHERE p.student_id = e.student_id AND p.academic_year < e.academic_year)",
-                Long.class, year));
+                "SELECT count(*) FROM student_enrollments e JOIN students s ON s.student_id = e.student_id " +
+                "WHERE e.academic_year = ? AND " + NEWCOMER, Long.class, year, year));
         m.put("leftThisYear", jdbc.queryForObject(
                 "SELECT count(*) FROM student_enrollments WHERE academic_year = ? AND outcome = 'LEFT'", Long.class, year));
         m.put("nextAdmissionNumber", recordsService.nextAdmissionNumber());
@@ -171,6 +170,17 @@ public class OfficeService {
     }
 
     /**
+     * SQL test: is enrollment e (of year ?) the learner's first? In the first year the
+     * system holds (2026: everyone's history starts there) only a learner with an
+     * admission date from December of the year before counts as new. One parameter: the year.
+     */
+    private static final String NEWCOMER = """
+            (NOT EXISTS (SELECT 1 FROM student_enrollments p
+                         WHERE p.student_id = e.student_id AND p.academic_year < e.academic_year)
+             AND (e.academic_year <> (SELECT min(academic_year) FROM student_enrollments)
+                  OR s.admission_date >= make_date(CAST(? AS int) - 1, 12, 1)))""";
+
+    /**
      * Newcomers and leavers of a school year (term 0 = whole year).
      * Newcomer: the learner's first class is in that year. Leaver: left from a class of that year.
      */
@@ -180,13 +190,12 @@ public class OfficeService {
         List<Map<String, Object>> newcomers = new ArrayList<>();
         jdbc.query("""
                 SELECT s.student_id, s.admission_number, trim(s.first_name) fn, trim(s.last_name) ln, s.gender, s.status,
-                       COALESCE(s.admission_date, e.start_date) joined, c.grade_level, s.previous_school
+                       COALESCE(s.admission_date, e.start_date) joined, c.grade_level, e.class_id, s.previous_school
                 FROM student_enrollments e
                 JOIN students s ON s.student_id = e.student_id
                 JOIN classes c ON c.class_id = e.class_id
-                WHERE e.academic_year = ? AND NOT EXISTS (SELECT 1 FROM student_enrollments p
-                      WHERE p.student_id = e.student_id AND p.academic_year < e.academic_year)
-                ORDER BY joined, s.admission_number""", rs -> {
+                WHERE e.academic_year = ? AND
+                """ + NEWCOMER + " ORDER BY joined, s.admission_number", rs -> {
             java.time.LocalDate d = rs.getObject("joined", java.time.LocalDate.class);
             int t = termOf(d, y);
             if (term != 0 && t != term) return;
@@ -194,11 +203,11 @@ public class OfficeService {
             m.put("date", d);
             m.put("previousSchool", rs.getString("previous_school"));
             newcomers.add(m);
-        }, year);
+        }, year, year);
         List<Map<String, Object>> leavers = new ArrayList<>();
         jdbc.query("""
                 SELECT s.student_id, s.admission_number, trim(s.first_name) fn, trim(s.last_name) ln, s.gender, s.status,
-                       e.end_date left_on, c.grade_level
+                       e.end_date left_on, c.grade_level, e.class_id
                 FROM student_enrollments e
                 JOIN students s ON s.student_id = e.student_id
                 JOIN classes c ON c.class_id = e.class_id
@@ -219,6 +228,44 @@ public class OfficeService {
         return out;
     }
 
+    /**
+     * Roll per class for the learner movement report. Roll at end = learners of the
+     * year's class who had joined by the end of the period and had not left by then;
+     * roll at start = roll at end − joined + left, so the columns always add up.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> movementByClass(String year, int term,
+                                                     List<Map<String, Object>> joined, List<Map<String, Object>> left) {
+        int y = Integer.parseInt(year);
+        java.time.LocalDate end = term == 1 ? java.time.LocalDate.of(y, 4, 30)
+                : term == 2 ? java.time.LocalDate.of(y, 8, 31) : java.time.LocalDate.of(y, 12, 31);
+        Map<Long, Integer> roll = new HashMap<>();
+        jdbc.query("""
+                SELECT e.class_id, count(*) n FROM student_enrollments e
+                JOIN students s ON s.student_id = e.student_id
+                WHERE e.academic_year = ?
+                  AND NOT (e.outcome = 'LEFT' AND COALESCE(e.end_date, DATE '1900-01-01') <= ?)
+                  AND (NOT
+                """ + NEWCOMER + " OR COALESCE(s.admission_date, e.start_date) <= ?) GROUP BY e.class_id", rs -> { roll.put(rs.getLong("class_id"), rs.getInt("n")); }, year, end, year, end);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (ClassRoom c : classRoomRepository.findByAcademicYear(year).stream()
+                .sorted(Comparator.comparing(ClassRoom::getGradeLevel)).toList()) {
+            long id = c.getClassId();
+            int j = (int) joined.stream().filter(r -> Objects.equals(r.get("classId"), id)).count();
+            int l = (int) left.stream().filter(r -> Objects.equals(r.get("classId"), id)).count();
+            int e = roll.getOrDefault(id, 0);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("classId", id);
+            m.put("name", c.getDisplayName().replace(" (JSS)", ""));
+            m.put("start", e - j + l);
+            m.put("joined", j);
+            m.put("left", l);
+            m.put("end", e);
+            out.add(m);
+        }
+        return out;
+    }
+
     private static Map<String, Object> row(java.sql.ResultSet rs, int term) throws java.sql.SQLException {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("studentId", rs.getLong("student_id"));
@@ -226,6 +273,8 @@ public class OfficeService {
         m.put("fullName", rs.getString("fn") + " " + rs.getString("ln"));
         m.put("gender", rs.getString("gender"));
         int g = rs.getInt("grade_level");
+        m.put("gradeLevel", g);
+        m.put("classId", rs.getLong("class_id"));
         m.put("className", g == -2 ? "Playgroup" : g == -1 ? "PP1" : g == 0 ? "PP2" : "Grade " + g);
         m.put("term", term);
         String st = rs.getString("status");

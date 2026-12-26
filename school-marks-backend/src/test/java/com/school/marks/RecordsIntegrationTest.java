@@ -22,11 +22,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
 /**
  * Records stage 1 through the real security chain (JWT → role rules → controller).
@@ -46,6 +48,7 @@ class RecordsIntegrationTest {
         r.add("jwt.secret", () -> "cmVjb3Jkcy10ZXN0LXNlY3JldC1yZWNvcmRzLXRlc3Qtc2VjcmV0LXJlY29yZHMtdGVzdC1zZWNyZXQtNjRiIQ==");
     }
 
+    @Autowired com.school.marks.service.OfficeService officeService;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
@@ -74,6 +77,14 @@ class RecordsIntegrationTest {
         existing = studentRepo.save(Student.builder().firstName("Mary").lastName("Wanjiru").admissionNumber("1117")
                 .gender("Female").dateOfBirth(java.time.LocalDate.of(2017, 3, 4)).classRoom(g4).build());
         enrollments.enrollNew(existing, g4);
+
+        // History starts in 2026 (like production): one learner who graduated then
+        ClassRoom g9old = classRepo.save(ClassRoom.builder().gradeLevel(9).levelType("junior_secondary").academicYear("2026").build());
+        Student grad = Student.builder().firstName("Old").lastName("Leaver").admissionNumber("200").gender("Male").classRoom(g9old).build();
+        grad.setStatus(Student.Status.GRADUATED);
+        grad = studentRepo.save(grad);
+        jdbc.update("INSERT INTO student_enrollments (student_id, class_id, academic_year, start_date, end_date, outcome, created_at) "
+                + "VALUES (?, ?, '2026', DATE '2026-01-05', DATE '2026-12-23', 'GRADUATED', now())", grad.getStudentId(), g9old.getClassId());
 
         secretary  = token(user("office", User.Role.SECRETARY, null));
         admin      = token(user("admin1", User.Role.ADMIN, null));
@@ -317,6 +328,8 @@ class RecordsIntegrationTest {
         mv = body(call(get("/api/records/movement").param("year", "2027").param("term", "1"), secretary));
         assertEquals("1117", mv.get("leavers").get(0).get("admissionNumber").asText());
         call(get("/api/records/movement").param("year", "27"), secretary).andExpect(status().isBadRequest());
+        // 2026 is where history starts: learners already there are not "newcomers"
+        assertEquals(0, body(call(get("/api/records/movement").param("year", "2026"), secretary)).get("newcomers").size());
 
         // Class lists only show learners still in school
         JsonNode lists = body(call(get("/api/records/lists/classes"), secretary).andExpect(status().isOk()));
@@ -328,6 +341,27 @@ class RecordsIntegrationTest {
         // No marks yet → no exams for the Marks tab
         assertEquals(0, body(call(get("/api/records/students/" + existing.getStudentId() + "/exams"), secretary)).size());
         call(get("/api/records/movement").param("year", "2027"), teacher).andExpect(status().isForbidden());
+
+        // Printed lists come back as PDFs
+        for (var req : List.of(get("/api/records/print/register").param("term", "1"),
+                               get("/api/records/print/admission").param("term", "1").param("classId", g4.getClassId().toString()),
+                               get("/api/records/print/movement").param("year", "2027").param("term", "0"))) {
+            byte[] pdf = call(req, secretary).andExpect(status().isOk())
+                    .andExpect(header().string("Content-Type", "application/pdf"))
+                    .andReturn().getResponse().getContentAsByteArray();
+            assertEquals("%PDF", new String(pdf, 0, 4));
+        }
+        call(get("/api/records/print/other"), secretary).andExpect(status().isBadRequest());
+        call(get("/api/records/print/register"), teacher).andExpect(status().isForbidden());
+
+        // Movement roll adds up: Mary joined Grade 4 in 2027, nobody left now
+        var mvAll = officeService.movement("2027", 0);
+        @SuppressWarnings("unchecked") var rows = officeService.movementByClass("2027", 0,
+                (List<Map<String, Object>>) mvAll.get("newcomers"), (List<Map<String, Object>>) mvAll.get("leavers"));
+        int start = rows.stream().mapToInt(r -> (int) r.get("start")).sum();
+        int end = rows.stream().mapToInt(r -> (int) r.get("end")).sum();
+        assertEquals(1, rows.stream().mapToInt(r -> (int) r.get("joined")).sum());
+        assertEquals(end, start + 1);
     }
 
     // ── superadmin creates the secretary ──
