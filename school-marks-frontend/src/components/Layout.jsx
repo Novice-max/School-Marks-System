@@ -33,10 +33,9 @@ const headteacherLinks = [
 // The school office
 const secretaryLinks = [
   { to: '/records',           icon: '🏠', label: 'Front desk', end: true },
-  { to: '/records/find',      icon: '🔎', label: 'Find a learner'        },
   { to: '/records/admit',     icon: '➕', label: 'Admit a learner'       },
-  { to: '/records/classes',   icon: '📋', label: 'Class lists'           },
   { section: 'Print' },
+  { to: '/records/lists',     icon: '🗒️', label: 'Registers & lists'     },
   { to: '/records/reports',   icon: '📄', label: 'Report cards & marklists' },
 ];
 

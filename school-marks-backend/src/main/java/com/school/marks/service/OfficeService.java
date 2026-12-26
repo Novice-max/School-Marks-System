@@ -134,6 +134,105 @@ public class OfficeService {
                 .toList();
     }
 
+    // ═══════════════════════ printed lists ═══════════════════════
+
+    /** Current-year classes with their active learners (registers, admission-number list). */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> classLists(Long onlyClassId) {
+        String year = academicYearService.currentYear();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (ClassRoom c : classRoomRepository.findByAcademicYear(year).stream()
+                .sorted(Comparator.comparing(ClassRoom::getGradeLevel)).toList()) {
+            if (onlyClassId != null && !onlyClassId.equals(c.getClassId())) continue;
+            List<Map<String, Object>> learners = jdbc.queryForList(
+                    "SELECT s.admission_number, trim(s.first_name) AS first_name, trim(s.last_name) AS last_name, s.gender " +
+                    "FROM students s WHERE s.class_id = ? AND s.status = 'ACTIVE' " +
+                    "ORDER BY lower(trim(s.last_name)), lower(trim(s.first_name))", c.getClassId());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("classId", c.getClassId());
+            m.put("name", c.getDisplayName());
+            m.put("gradeLevel", c.getGradeLevel());
+            m.put("academicYear", c.getAcademicYear());
+            m.put("classTeacher", c.getClassTeacher() != null ? c.getClassTeacher().getFullName() : null);
+            m.put("learners", learners);
+            out.add(m);
+        }
+        return out;
+    }
+
+    /**
+     * Which term of school year Y a date falls in. Term 1 = up to 30 April (an
+     * admission made in December for January counts as Term 1), Term 2 = May–August,
+     * Term 3 = September onwards.
+     */
+    public static int termOf(java.time.LocalDate d, int year) {
+        if (d == null || d.isBefore(java.time.LocalDate.of(year, 5, 1))) return 1;
+        return d.isBefore(java.time.LocalDate.of(year, 9, 1)) ? 2 : 3;
+    }
+
+    /**
+     * Newcomers and leavers of a school year (term 0 = whole year).
+     * Newcomer: the learner's first class is in that year. Leaver: left from a class of that year.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> movement(String year, int term) {
+        int y = Integer.parseInt(year);
+        List<Map<String, Object>> newcomers = new ArrayList<>();
+        jdbc.query("""
+                SELECT s.student_id, s.admission_number, trim(s.first_name) fn, trim(s.last_name) ln, s.gender, s.status,
+                       COALESCE(s.admission_date, e.start_date) joined, c.grade_level, s.previous_school
+                FROM student_enrollments e
+                JOIN students s ON s.student_id = e.student_id
+                JOIN classes c ON c.class_id = e.class_id
+                WHERE e.academic_year = ? AND NOT EXISTS (SELECT 1 FROM student_enrollments p
+                      WHERE p.student_id = e.student_id AND p.academic_year < e.academic_year)
+                ORDER BY joined, s.admission_number""", rs -> {
+            java.time.LocalDate d = rs.getObject("joined", java.time.LocalDate.class);
+            int t = termOf(d, y);
+            if (term != 0 && t != term) return;
+            Map<String, Object> m = row(rs, t);
+            m.put("date", d);
+            m.put("previousSchool", rs.getString("previous_school"));
+            newcomers.add(m);
+        }, year);
+        List<Map<String, Object>> leavers = new ArrayList<>();
+        jdbc.query("""
+                SELECT s.student_id, s.admission_number, trim(s.first_name) fn, trim(s.last_name) ln, s.gender, s.status,
+                       e.end_date left_on, c.grade_level
+                FROM student_enrollments e
+                JOIN students s ON s.student_id = e.student_id
+                JOIN classes c ON c.class_id = e.class_id
+                WHERE e.academic_year = ? AND e.outcome = 'LEFT'
+                ORDER BY e.end_date NULLS FIRST, s.admission_number""", rs -> {
+            java.time.LocalDate d = rs.getObject("left_on", java.time.LocalDate.class);
+            int t = termOf(d, y);
+            if (term != 0 && t != term) return;
+            Map<String, Object> m = row(rs, t);
+            m.put("date", d);
+            leavers.add(m);
+        }, year);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("academicYear", year);
+        out.put("term", term);
+        out.put("newcomers", newcomers);
+        out.put("leavers", leavers);
+        return out;
+    }
+
+    private static Map<String, Object> row(java.sql.ResultSet rs, int term) throws java.sql.SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("studentId", rs.getLong("student_id"));
+        m.put("admissionNumber", rs.getString("admission_number"));
+        m.put("fullName", rs.getString("fn") + " " + rs.getString("ln"));
+        m.put("gender", rs.getString("gender"));
+        int g = rs.getInt("grade_level");
+        m.put("className", g == -2 ? "Playgroup" : g == -1 ? "PP1" : g == 0 ? "PP2" : "Grade " + g);
+        m.put("term", term);
+        String st = rs.getString("status");
+        m.put("status", "ACTIVE".equals(st) ? "Active" : "LEFT".equals(st) ? "Left" : "Graduated");
+        return m;
+    }
+
     public Map<String, Object> brief(Student s) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("studentId", s.getStudentId());

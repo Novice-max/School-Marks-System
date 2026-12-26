@@ -45,6 +45,57 @@ public class RecordsController {
     @GetMapping("/missing/{key}")
     public Map<String, Object> missing(@PathVariable String key) { return office.missing(key); }
 
+    /** Classes of the current year with their active learners, for registers and the admission-number list */
+    @GetMapping("/lists/classes")
+    public List<Map<String, Object>> classLists(@RequestParam(required = false) Long classId) {
+        return office.classLists(classId);
+    }
+
+    /** Newcomers and leavers in a school year; term 1–3, or 0 / absent for the whole year */
+    @GetMapping("/movement")
+    public Map<String, Object> movement(@RequestParam String year, @RequestParam(defaultValue = "0") int term) {
+        if (!year.matches("\\d{4}")) throw new IllegalArgumentException("Year must look like 2027");
+        if (term < 0 || term > 3) throw new IllegalArgumentException("Term must be 1, 2 or 3");
+        return office.movement(year, term);
+    }
+
+    /** Every exam this learner has marks in, newest first (for the Marks tab) */
+    @GetMapping("/students/{studentId}/exams")
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> examsWithMarks(@PathVariable Long studentId) {
+        Map<Long, Exam> exams = new LinkedHashMap<>();
+        markRepository.findByStudent_StudentId(studentId).forEach(m -> exams.putIfAbsent(m.getExam().getExamId(), m.getExam()));
+        return exams.values().stream()
+                .sorted(Comparator.comparing(Exam::getAcademicYear).thenComparing(Exam::getTerm).thenComparing(Exam::getExamId).reversed())
+                .map(e -> Map.<String, Object>of("examId", e.getExamId(),
+                        "label", e.getAcademicYear() + " · Term " + e.getTerm() + " · " + e.getExamName(),
+                        "className", e.getClassRoom() != null ? e.getClassRoom().getDisplayName() : ""))
+                .toList();
+    }
+
+    /** Read-only: the learner's marks in one exam */
+    @GetMapping("/students/{studentId}/marks/{examId}")
+    @Transactional(readOnly = true)
+    public Map<String, Object> marksForExam(@PathVariable Long studentId, @PathVariable Long examId) {
+        Exam exam = examRepository.findById(examId).orElseThrow(() -> new NoSuchElementException("Exam not found"));
+        List<Mark> marks = markRepository.findByStudent_StudentIdAndExam_ExamId(studentId, examId);
+        return marksSummary(exam, marks);
+    }
+
+    private Map<String, Object> marksSummary(Exam exam, List<Mark> marks) {
+        double avg = marks.stream().mapToDouble(m -> m.getScore().doubleValue()).average().orElse(0);
+        List<Map<String, Object>> list = marks.stream()
+                .sorted(Comparator.comparing(m -> m.getSubject().getSubjectName()))
+                .map(m -> Map.<String, Object>of("subject", m.getSubject().getSubjectName(), "score", m.getScore(),
+                        "grade", m.getGrade() == null ? "" : m.getGrade())).toList();
+        return Map.of(
+                "examId", exam.getExamId(),
+                "examName", exam.getExamName() + " T" + exam.getTerm() + " " + exam.getAcademicYear(),
+                "average", Math.round(avg * 100.0) / 100.0,
+                "grade", marks.isEmpty() ? "—" : markService.calculateCbcGrade(java.math.BigDecimal.valueOf(avg)),
+                "marks", list);
+    }
+
     @GetMapping("/my-activity")
     public List<Map<String, Object>> myActivity() { return office.myActivity(8); }
 

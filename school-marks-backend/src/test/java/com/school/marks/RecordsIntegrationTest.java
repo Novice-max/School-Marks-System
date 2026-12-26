@@ -303,6 +303,33 @@ class RecordsIntegrationTest {
         call(get("/api/records/summary"), head).andExpect(status().isOk());
     }
 
+    @Test
+    void movementAndClassListsForPrinting() throws Exception {
+        // Mary was enrolled for the first time in 2027 → newcomer, Term 1 (December counts as Term 1)
+        JsonNode mv = body(call(get("/api/records/movement").param("year", "2027"), secretary).andExpect(status().isOk()));
+        assertEquals(1, mv.get("newcomers").size());
+        assertEquals(1, mv.get("newcomers").get(0).get("term").asInt());
+        assertEquals(0, mv.get("leavers").size());
+        assertEquals(0, body(call(get("/api/records/movement").param("year", "2027").param("term", "2"), secretary))
+                .get("newcomers").size());
+
+        call(post("/api/records/students/" + existing.getStudentId() + "/leave"), secretary).andExpect(status().isOk());
+        mv = body(call(get("/api/records/movement").param("year", "2027").param("term", "1"), secretary));
+        assertEquals("1117", mv.get("leavers").get(0).get("admissionNumber").asText());
+        call(get("/api/records/movement").param("year", "27"), secretary).andExpect(status().isBadRequest());
+
+        // Class lists only show learners still in school
+        JsonNode lists = body(call(get("/api/records/lists/classes"), secretary).andExpect(status().isOk()));
+        assertEquals(0, lists.get(0).get("learners").size());
+        call(post("/api/records/students/" + existing.getStudentId() + "/reactivate"), secretary).andExpect(status().isOk());
+        lists = body(call(get("/api/records/lists/classes").param("classId", g4.getClassId().toString()), secretary));
+        assertEquals("1117", lists.get(0).get("learners").get(0).get("admission_number").asText());
+
+        // No marks yet → no exams for the Marks tab
+        assertEquals(0, body(call(get("/api/records/students/" + existing.getStudentId() + "/exams"), secretary)).size());
+        call(get("/api/records/movement").param("year", "2027"), teacher).andExpect(status().isForbidden());
+    }
+
     // ── superadmin creates the secretary ──
 
     @Test
