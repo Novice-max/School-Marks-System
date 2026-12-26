@@ -416,6 +416,14 @@ class RecordsIntegrationTest {
                 "joinedMonth", "2019-01"))), secretary).andExpect(status().isOk());
         assertEquals(0, body(call(get(gurl), secretary)).get("needs").size());  // saved for next time
         assertEquals(3, studentRepo.findById(gradId).orElseThrow().getAdmissionGradeLevel());
+
+        // A wrong "class joined in" can be corrected from Edit details, or cleared
+        String sUrl = "/api/records/students/" + existing.getStudentId();
+        call(put(sUrl).content("{\"admissionGradeLevel\":\"2\"}"), secretary).andExpect(status().isOk());
+        assertEquals(2, studentRepo.findById(existing.getStudentId()).orElseThrow().getAdmissionGradeLevel());
+        call(put(sUrl).content("{\"admissionGradeLevel\":\"6\"}"), secretary).andExpect(status().isBadRequest());   // above Grade 4
+        call(put(sUrl).content("{\"admissionGradeLevel\":\"\"}"), secretary).andExpect(status().isOk());
+        assertNull(studentRepo.findById(existing.getStudentId()).orElseThrow().getAdmissionGradeLevel());
     }
 
     // ── superadmin creates the secretary ──

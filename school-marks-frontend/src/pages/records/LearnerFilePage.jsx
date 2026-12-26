@@ -22,10 +22,13 @@ const FIELDS = [
   { key: 'kemisUli',               label: 'KEMIS No. (ULI)',        need: st => st.classRoom?.gradeLevel >= 1, note: 'from Grade 1' },
   { key: 'assessmentNumber',       label: 'Assessment No.',         need: st => st.classRoom?.gradeLevel >= 3, note: 'from Grade 3' },
   { key: 'admissionDate',          label: 'Admission date',         type: 'date' },
+  { key: 'admissionGradeLevel',    label: 'Class joined in',        type: 'grade' },
   { key: 'previousSchool',         label: 'Previous school' },
 ];
 
 const GENDER = { M: 'Male', F: 'Female' };   // older records use M / F
+const GRADES = [[-2, 'Playgroup'], [-1, 'PP1'], [0, 'PP2'], ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(g => [g, `Grade ${g}`])];
+const GRADE_NAME = Object.fromEntries(GRADES);
 const editFrom = (st) => ({
   ...Object.fromEntries(FIELDS.map(f => [f.key, st[f.key] ?? ''])),
   gender: GENDER[st.gender] || st.gender || '',
@@ -119,7 +122,7 @@ export default function LearnerFilePage() {
         : <span style={{ color: t.textFaint }}>—</span>}
     </div>
   );
-  const show = (f) => f.type === 'date' ? fmtDate(st[f.key]) : st[f.key];
+  const show = (f) => f.type === 'date' ? fmtDate(st[f.key]) : f.type === 'grade' ? GRADE_NAME[st[f.key]] : st[f.key];
 
   const tabBtn = (key, label, disabled) => (
     <button key={key} disabled={disabled} onClick={() => setTab(key)}
@@ -211,7 +214,12 @@ export default function LearnerFilePage() {
                 {FIELDS.map(f => (
                   <div key={f.key} style={s.field}>
                     <label style={s.label}>{f.label}{f.required ? ' *' : ''}</label>
-                    {f.type === 'gender' ? (
+                    {f.type === 'grade' ? (
+                      <select style={s.input} value={edit[f.key] ?? ''} onChange={e => setEdit({ ...edit, [f.key]: e.target.value })}>
+                        <option value="">— not recorded —</option>
+                        {GRADES.filter(([g]) => g <= (st.classRoom?.gradeLevel ?? 9)).map(([g, n]) => <option key={g} value={g}>{n}</option>)}
+                      </select>
+                    ) : f.type === 'gender' ? (
                       <select style={s.input} value={edit.gender || ''} onChange={e => setEdit({ ...edit, gender: e.target.value })}>
                         <option value="">—</option><option>Male</option><option>Female</option>
                       </select>
