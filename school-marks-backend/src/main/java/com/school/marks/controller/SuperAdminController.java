@@ -50,6 +50,21 @@ public class SuperAdminController {
     private final TeacherSubjectAssignmentRepository assignmentRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuditService audit;
+    private final com.school.marks.service.TransferLetterService letters;
+
+    // ════════════════════════════ TRANSFER LETTERS ════════════════════════════
+
+    /** Check the small code on a transfer letter: was it printed by the system, and what did it say? */
+    @GetMapping("/transfer-letters/verify")
+    public Map<String, Object> verifyLetter(@RequestParam String code) throws Exception {
+        return letters.verify(code);
+    }
+
+    /** The 50 most recent transfer letters printed */
+    @GetMapping("/transfer-letters")
+    public List<Map<String, Object>> recentLetters() throws Exception {
+        return letters.recent();
+    }
 
     // ════════════════════════════ OVERVIEW ════════════════════════════
 

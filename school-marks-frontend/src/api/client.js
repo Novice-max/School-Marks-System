@@ -71,6 +71,8 @@ export const getStudentProfile      = (id)             => api.get(`/records/stud
 export const admitStudent           = (data)           => api.post('/records/students', data);
 export const updateStudent          = (id, data)       => api.put(`/records/students/${id}`, data);
 export const markStudentLeft        = (id)             => api.post(`/records/students/${id}/leave`);
+export const getTransferLetterInfo = (id)           => api.get(`/records/students/${id}/transfer-letter`);
+export const printTransferLetter   = (id, data)     => api.post(`/records/students/${id}/transfer-letter`, data, { responseType: 'blob' });
 export const reactivateStudent      = (id)             => api.post(`/records/students/${id}/reactivate`);
 export const getLatestMarks         = (id)             => api.get(`/records/students/${id}/latest-marks`);
 export const lookupGuardian         = (phone)          => api.get('/records/guardians/lookup', { params: { phone } });
@@ -110,6 +112,8 @@ export const createAdmin         = (data)        => api.post('/superadmin/admins
 export const updateAdmin         = (id, data)    => api.put(`/superadmin/admins/${id}`, data);
 export const setAdminActive      = (id, active)  => api.post(`/superadmin/admins/${id}/${active ? 'activate' : 'deactivate'}`);
 export const resetAdminPassword  = (id)          => api.post(`/superadmin/admins/${id}/reset-password`);
+export const verifyTransferLetter  = (code)        => api.get('/superadmin/transfer-letters/verify', { params: { code } });
+export const getTransferLetters    = ()            => api.get('/superadmin/transfer-letters');
 export const getAllSubjects      = ()            => api.get('/superadmin/subjects');
 export const createSubject       = (data)        => api.post('/superadmin/subjects', data);
 export const renameSubject       = (id, data)    => api.put(`/superadmin/subjects/${id}`, data);

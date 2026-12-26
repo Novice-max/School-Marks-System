@@ -24,6 +24,7 @@ import com.itextpdf.layout.element.Cell;
 import com.itextpdf.layout.element.Image;
 import com.itextpdf.layout.element.Paragraph;
 import com.itextpdf.layout.element.Table;
+import com.itextpdf.layout.element.Text;
 import com.itextpdf.layout.properties.TextAlignment;
 import com.itextpdf.layout.properties.UnitValue;
 import com.itextpdf.layout.properties.VerticalAlignment;
@@ -59,7 +60,7 @@ public class OfficePrintService {
     private static final float ROW_H = 15.6f;                        // 5.5 mm: 35 learners fit on one page
     private static final String SCHOOL = "SANTA ANA CALM WATERS ACADEMY & J.S.S";
     private static final String MOTTO = "Serving God & Humanity";
-    private static final String ADDRESS = "P.O. Box 65039-00618 Ruaraka  ·  0722 479 793  ·  calmwaters91@gmail.com";
+    private static final String ADDRESS = "P.O. Box 65039-00618 Nairobi  ·  Tel: 0722 479 793 / 0737 107 950  ·  calmwaters91@gmail.com";
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter LONG = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH);
 
@@ -359,6 +360,89 @@ public class OfficePrintService {
         }
         p.signatures("Prepared by (School office)");
         return p.finish();
+    }
+
+    // ═══════════════════════ school transfer letter ═══════════════════════
+
+    /** The school's transfer letter, as on the paper version, with the code printed small at the bottom right. */
+    public byte[] transferLetter(Map<String, String> l, String code) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PdfDocument pdf = new PdfDocument(new PdfWriter(out));
+        pdf.getDocumentInfo().setTitle("School transfer letter");
+        PdfFont serif = PdfFontFactory.createFont(StandardFonts.TIMES_ROMAN);
+        PdfFont serifBold = PdfFontFactory.createFont(StandardFonts.TIMES_BOLD);
+        PdfFont serifItalic = PdfFontFactory.createFont(StandardFonts.TIMES_ITALIC);
+        PdfFont fill = PdfFontFactory.createFont(StandardFonts.HELVETICA_BOLD);
+        byte[] lb = logo();
+        PdfImageXObject logo = lb.length > 0 ? new PdfImageXObject(ImageDataFactory.create(lb)) : null;
+
+        // Frame, watermark and code are drawn on the page itself
+        PdfPage page = pdf.addNewPage(PageSize.A4);
+        Rectangle ps = page.getPageSize();
+        PdfCanvas under = new PdfCanvas(page.newContentStreamBefore(), page.getResources(), pdf);
+        under.saveState();   // keep colours and line widths from leaking into the letter text
+        float o = 28f;
+        under.setLineWidth(2.6f).rectangle(o, o, ps.getWidth() - 2 * o, ps.getHeight() - 2 * o).stroke();
+        float i = o + 6.5f;
+        under.setLineWidth(0.8f).rectangle(i, i, ps.getWidth() - 2 * i, ps.getHeight() - 2 * i).stroke();
+        if (logo != null) {
+            float w = 380f, h = w * logo.getHeight() / logo.getWidth();
+            under.saveState().setExtGState(new PdfExtGState().setFillOpacity(0.07f));
+            under.addXObjectWithTransformationMatrix(logo, w, 0, 0, h, (ps.getWidth() - w) / 2, (ps.getHeight() - h) / 2 - 30);
+            under.restoreState();
+        }
+        under.beginText().setFontAndSize(PdfFontFactory.createFont(StandardFonts.HELVETICA), 6.5f)
+                .setFillColor(new DeviceRgb(150, 150, 150))
+                .moveText(ps.getWidth() - i - 8 - 6.5f * 0.556f * code.length(), i + 6).showText(code).endText();
+        under.restoreState().release();
+
+        Document doc = new Document(pdf, PageSize.A4);
+        doc.setMargins(i + 30, i + 40, i + 30, i + 40);
+        doc.setFont(serif).setFontSize(13.5f);
+
+        if (logo != null) doc.add(new Image(logo).setWidth(98).setHorizontalAlignment(com.itextpdf.layout.properties.HorizontalAlignment.CENTER));
+        doc.add(centre("SANTA ANA CALM WATERS ACADEMY", serifBold, 17).setMarginTop(6));
+        doc.add(centre("P.O BOX 65039-00618 NAIROBI", serifBold, 13));
+        doc.add(centre("TEL: 0722479793/0737107950", serifBold, 13));
+        doc.add(centre("calmwaters91@gmail.com", serif, 12.5f).setFontColor(new DeviceRgb(31, 95, 168)).setUnderline());
+        doc.add(centre("SCHOOL TRANSFER LETTER", serifBold, 17).setUnderline(0.9f, -2.5f).setMarginTop(26).setMarginBottom(24));
+
+        doc.add(new Paragraph().setMultipliedLeading(1.75f).setMargin(0)
+                .add(new Text("This is to certify that  ")).add(fillIn(l.get("name"), fill)).add(new Text("\n"))
+                .add(new Text("was enrolled in this school in ")).add(fillIn(l.get("joinedClass"), fill))
+                .add(new Text(" in ")).add(fillIn(l.get("joinedMonth"), fill))
+                .add(new Text(" and left in ")).add(fillIn(l.get("leftMonth"), fill))
+                .add(new Text(" having completed the approved course for ")).add(fillIn(l.get("classLeft") + ".", fill)));
+
+        doc.add(new Paragraph().setMarginTop(20).setMarginBottom(0)
+                .add(new Text("Date of birth (in admission register) ")).add(fillIn(l.get("dateOfBirth"), fill)));
+
+        Paragraph first = idLine("ADMISSION NUMBER", l.get("admissionNumber"), fill).setMarginTop(22);
+        doc.add(first);
+        if (!l.get("kemis").isEmpty()) doc.add(idLine("KEMIS NUMBER", l.get("kemis"), fill));
+        if (!l.get("assessment").isEmpty()) doc.add(idLine("ASSESSMENT NUMBER", l.get("assessment"), fill));
+
+        doc.add(new Paragraph("School rubber stamp").setFont(serifBold).setUnderline().setMarginTop(34).setMarginBottom(0));
+        doc.add(new Paragraph("Sign:" + ".".repeat(48)).setMarginTop(58).setMarginBottom(0));
+        doc.add(new Paragraph("Date:" + ".".repeat(48)).setMarginTop(14).setMarginBottom(0));
+
+        doc.showTextAligned(new Paragraph("This certificate is issued without any erasure or alteration whatsoever")
+                        .setFont(serifItalic).setFontSize(12.5f),
+                ps.getWidth() / 2, i + 30, 1, TextAlignment.CENTER, VerticalAlignment.BOTTOM, 0);
+        doc.close();
+        return out.toByteArray();
+    }
+
+    private static Paragraph centre(String text, PdfFont font, float size) {
+        return new Paragraph(text).setFont(font).setFontSize(size).setTextAlignment(TextAlignment.CENTER).setMargin(0).setMarginTop(2);
+    }
+
+    private static Text fillIn(String text, PdfFont font) {
+        return new Text(text == null ? "" : text).setFont(font).setFontSize(13).setUnderline(0.8f, -2f);
+    }
+
+    private static Paragraph idLine(String label, String value, PdfFont font) {
+        return new Paragraph().setMargin(0).setMarginTop(8).add(new Text(label + " : ")).add(fillIn(value, font));
     }
 
     // ── helpers ──

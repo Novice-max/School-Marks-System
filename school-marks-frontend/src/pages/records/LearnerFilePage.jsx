@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { getStudentProfile, getLatestMarks, updateStudent, markStudentLeft, reactivateStudent, getLearnerExams, getLearnerExamMarks } from '../../api/client';
 import { canWriteRecords } from '../../utils/roles';
 import GuardiansSection from '../../components/records/GuardiansSection';
+import TransferLetterDialog from '../../components/records/TransferLetterDialog';
 import { classLabel, ageOf, fmtDate, initials, StatusPill } from './recordsUi';
 
 const OUTCOME = { IN_PROGRESS: 'Current', PROMOTED: 'Promoted', REPEATED: 'Repeated', GRADUATED: 'Graduated', LEFT: 'Left' };
@@ -50,6 +51,8 @@ export default function LearnerFilePage() {
   const [exams, setExams] = useState(null);        // exams this learner has marks in
   const [examId, setExamId] = useState('');
   const [examMarks, setExamMarks] = useState(null);
+  const [letterOpen, setLetterOpen] = useState(false);
+  const closeLetter = useCallback(() => setLetterOpen(false), []);
 
   const load = useCallback(() =>
     getStudentProfile(id).then(r => { setProfile(r.data); setEdit(editFrom(r.data.student)); })
@@ -179,13 +182,19 @@ export default function LearnerFilePage() {
         {tabBtn('marks', 'Marks')}
         {tabBtn('documents', 'Documents · soon', true)}
         {tabBtn('fees', 'Fees · soon', true)}
+        {canWrite && st.status !== 'ACTIVE' && (
+          <button onClick={() => setLetterOpen(true)} style={{ marginLeft: 'auto', border: 0, background: 'transparent', font: 'inherit', fontWeight: 600,
+                   cursor: 'pointer', color: t.accent, padding: '10px 6px' }}>📄 Transfer letter</button>
+        )}
         {canWrite && st.status !== 'GRADUATED' && (
-          <button onClick={toggleLeft} style={{ marginLeft: 'auto', border: 0, background: 'transparent', font: 'inherit', fontWeight: 600,
+          <button onClick={toggleLeft} style={{ marginLeft: st.status === 'ACTIVE' ? 'auto' : 0, border: 0, background: 'transparent', font: 'inherit', fontWeight: 600,
                    cursor: 'pointer', color: st.status === 'ACTIVE' ? t.danger : t.accent, padding: '10px 6px' }}>
             {st.status === 'ACTIVE' ? '🚪 Mark as left' : '↩️ Reactivate'}
           </button>
         )}
       </div>
+
+      {letterOpen && <TransferLetterDialog studentId={st.studentId} s={s} t={t} onClose={closeLetter} onPrinted={load} />}
 
       {tab === 'details' && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16, alignItems: 'start' }}>

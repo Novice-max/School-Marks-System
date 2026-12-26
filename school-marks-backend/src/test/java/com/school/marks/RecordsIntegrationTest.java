@@ -364,6 +364,60 @@ class RecordsIntegrationTest {
         assertEquals(end, start + 1);
     }
 
+    // ── transfer letter ──
+
+    @Test
+    void transferLetterFillsTheGapsAndCarriesACheckableCode() throws Exception {
+        String url = "/api/records/students/" + existing.getStudentId() + "/transfer-letter";
+        call(get(url), secretary).andExpect(status().isBadRequest());           // still in school
+
+        call(post("/api/records/students/" + existing.getStudentId() + "/leave"), secretary).andExpect(status().isOk());
+        JsonNode info = body(call(get(url), secretary).andExpect(status().isOk()));
+        assertEquals(0, info.get("needs").size());                              // joined in 2027: the system knows everything
+        assertEquals(4, info.get("joinedGrade").asInt());
+        assertEquals(2, info.get("warnings").size());                           // Grade 4 without KEMIS or assessment numbers
+
+        byte[] pdf = call(post(url).content("{}"), secretary).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertEquals("%PDF", new String(pdf, 0, 4));
+        call(post(url).content("{}"), secretary).andExpect(status().isOk());     // reprint
+
+        JsonNode recent = body(call(get("/api/superadmin/transfer-letters"), superadmin).andExpect(status().isOk()));
+        assertEquals(2, recent.size());
+        String code = recent.get(0).get("code").asText();
+        assertEquals(8, code.length());
+        assertEquals(code, recent.get(1).get("code").asText());                 // same details → same code
+
+        JsonNode v = body(call(get("/api/superadmin/transfer-letters/verify").param("code", code), superadmin));
+        assertTrue(v.get("found").asBoolean());
+        assertEquals("MARY WANJIRU", v.get("issues").get(0).get("letter").get("name").asText());
+        assertTrue(v.get("issues").get(0).get("intact").asBoolean());
+        assertFalse(body(call(get("/api/superadmin/transfer-letters/verify").param("code", "12345678"), superadmin))
+                .get("found").asBoolean());
+        call(get("/api/superadmin/transfer-letters/verify").param("code", code), secretary).andExpect(status().isForbidden());
+
+        // A changed detail gives a different code
+        Student m = studentRepo.findById(existing.getStudentId()).orElseThrow();
+        m.setFirstName("Marie");
+        studentRepo.save(m);
+        call(post(url).content("{}"), secretary).andExpect(status().isOk());
+        String newCode = body(call(get("/api/superadmin/transfer-letters"), superadmin)).get(0).get("code").asText();
+        assertNotEquals(code, newCode);
+
+        // 2026 graduate with no admission date or date of birth: the office must give them, once
+        Long gradId = studentRepo.findAll().stream().filter(x -> "200".equals(x.getAdmissionNumber())).findFirst().orElseThrow().getStudentId();
+        String gurl = "/api/records/students/" + gradId + "/transfer-letter";
+        JsonNode gi = body(call(get(gurl), secretary));
+        assertEquals(3, gi.get("needs").size());                                // date of birth, class joined, month joined
+        call(post(gurl).content("{}"), secretary).andExpect(status().isBadRequest());
+        call(post(gurl).content(json.writeValueAsString(Map.of("dateOfBirth", "2012-05-04", "joinedGrade", "10",
+                "joinedMonth", "2019-01"))), secretary).andExpect(status().isBadRequest());
+        call(post(gurl).content(json.writeValueAsString(Map.of("dateOfBirth", "2012-05-04", "joinedGrade", "3",
+                "joinedMonth", "2019-01"))), secretary).andExpect(status().isOk());
+        assertEquals(0, body(call(get(gurl), secretary)).get("needs").size());  // saved for next time
+        assertEquals(3, studentRepo.findById(gradId).orElseThrow().getAdmissionGradeLevel());
+    }
+
     // ── superadmin creates the secretary ──
 
     @Test
