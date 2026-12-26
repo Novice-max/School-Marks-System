@@ -37,6 +37,15 @@ const secretaryLinks = [
   { section: 'Print' },
   { to: '/records/lists',     icon: '🗒️', label: 'Registers & lists'     },
   { to: '/records/reports',   icon: '📄', label: 'Report cards & marklists' },
+  { section: 'Money' },
+  { to: '/records/fees',      icon: '💰', label: 'Fees · black book'     },
+];
+
+// The superadmin also reaches the school office
+const officeLinksForSuper = [
+  { section: 'School office' },
+  { to: '/records',           icon: '🏠', label: 'Front desk', end: true },
+  { to: '/records/fees',      icon: '💰', label: 'Fees · black book'     },
 ];
 
 // Shown at the top of the admin menu for the superadmin only
@@ -115,7 +124,7 @@ export default function Layout({ children }) {
   const { tokens, isDark, toggleTheme } = useTheme();
   const navigate                = useNavigate();
   const location                = useLocation();
-  const links                   = isSuperAdmin(user)  ? [controlRoomLink, ...adminLinks]
+  const links                   = isSuperAdmin(user)  ? [controlRoomLink, ...adminLinks, ...officeLinksForSuper]
                                 : isHeadteacher(user) ? headteacherLinks
                                 : isSecretary(user)   ? secretaryLinks
                                 : isAdminLike(user)   ? adminLinks

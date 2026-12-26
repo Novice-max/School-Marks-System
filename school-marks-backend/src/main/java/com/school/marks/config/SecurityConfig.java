@@ -28,6 +28,7 @@ import org.springframework.security.config.Customizer;
  * Access rules (enforced explicitly, rule by rule; first match wins):
  *
  *   /api/superadmin/**    SUPERADMIN only
+ *   /api/fees/**          SECRETARY, SUPERADMIN (black book: receipts and balances)
  *   GET  /api/records/**  SECRETARY, ADMIN, HEADTEACHER, SUPERADMIN
  *   other /api/records/** SECRETARY, ADMIN, SUPERADMIN (admissions, edits, leaving, guardians —
  *                         the headteacher can look but not change)
@@ -68,6 +69,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/login", "/actuator/health").permitAll()
                 .requestMatchers("/api/superadmin/**").hasAuthority(SUPERADMIN)
+                .requestMatchers("/api/fees/**").hasAnyAuthority(SECRETARY, SUPERADMIN)
                 .requestMatchers(HttpMethod.GET, "/api/records/**").hasAnyAuthority(SECRETARY, ADMIN, HEADTEACHER, SUPERADMIN)
                 .requestMatchers("/api/records/**").hasAnyAuthority(SECRETARY, ADMIN, SUPERADMIN)
                 .requestMatchers(HttpMethod.GET, "/api/admin/classes", "/api/admin/academic-years", "/api/admin/exams")

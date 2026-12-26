@@ -68,7 +68,8 @@ class RecordsIntegrationTest {
     @BeforeEach
     void seed() {
         jdbc.execute("TRUNCATE student_guardians, guardians, marks, exams, teacher_subject_assignments, student_enrollments, "
-                + "students, classes, academic_years, subjects, audit_log, users, teachers RESTART IDENTITY CASCADE");
+                + "students, classes, academic_years, subjects, audit_log, users, teachers, transfer_letters, "
+                + "fee_charges, fee_opening_balances, fee_receipts, fee_excel_figures, fee_terms_closed RESTART IDENTITY CASCADE");
         jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_enrollment_one_open ON student_enrollments (student_id) WHERE outcome = 'IN_PROGRESS'");
         jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_student_guardians_one_primary ON student_guardians (student_id) WHERE is_primary");
 
@@ -362,6 +363,57 @@ class RecordsIntegrationTest {
         int end = rows.stream().mapToInt(r -> (int) r.get("end")).sum();
         assertEquals(1, rows.stream().mapToInt(r -> (int) r.get("joined")).sum());
         assertEquals(end, start + 1);
+    }
+
+    // ── fees (black book) ──
+
+    @Test
+    void blackBookCarriesBalancesAndCreditsBetweenTerms() throws Exception {
+        Long g = studentRepo.findAll().stream().filter(x -> "200".equals(x.getAdmissionNumber())).findFirst().orElseThrow().getStudentId();
+        jdbc.update("INSERT INTO fee_opening_balances (student_id, academic_year, term, amount, source) VALUES (?, '2026', 1, 1000, 'test')", g);
+        jdbc.update("INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at) VALUES (?, '2026', 1, 'TUITION', 10000, 'test', now())", g);
+        jdbc.update("INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at) VALUES (?, '2026', 1, 'TRANSPORT', 2000, 'test', now())", g);
+        jdbc.update("INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at) VALUES (?, '2026', 2, 'TUITION', 8000, 'test', now())", g);
+        jdbc.update("INSERT INTO fee_excel_figures (student_id, academic_year, term, bbf, invoiced, paid, balance, excel_ref) VALUES (?, '2026', 1, 1000, 13000, 13000, 0, 'test')", g);
+
+        String r = "{\"receiptNo\":\"%s\",\"date\":\"%s\",\"amount\":\"%s\",\"studentId\":" + g + ",\"academicYear\":\"2026\",\"term\":%d,\"method\":\"MPESA_PAYBILL\"}";
+        call(post("/api/fees/receipts").content(r.formatted("6913", "2026-01-10", "8,000", 1)), secretary).andExpect(status().isOk());
+        call(post("/api/fees/receipts").content(r.formatted("6915", "2026-02-10", "6000", 1)), secretary).andExpect(status().isOk());
+        call(post("/api/fees/receipts").content(r.formatted("6913", "2026-02-11", "100", 1)), secretary).andExpect(status().isBadRequest());   // number already used
+        call(post("/api/fees/receipts").content(r.formatted("6990", "2099-01-01", "100", 1)), secretary).andExpect(status().isBadRequest());   // future
+        call(post("/api/fees/receipts").content(r.formatted("6991", "2026-03-01", "0", 1)), secretary).andExpect(status().isBadRequest());     // nothing paid
+        call(post("/api/fees/receipts").content("{\"receiptNo\":\"6914\",\"cancelled\":true,\"cancelReason\":\"Spoilt\",\"academicYear\":\"2026\",\"term\":1}"), secretary).andExpect(status().isOk());
+        call(post("/api/fees/receipts").content(r.formatted("7001", "2026-05-12", "6000", 2)), superadmin).andExpect(status().isOk());
+
+        // Term 1: 1000 b/d + 12000 charged − 14000 paid = 1000 credit carried to Term 2
+        JsonNode t1 = body(call(get("/api/fees/terms/2026/1/learners"), secretary));
+        JsonNode row = null;
+        for (JsonNode x : t1) if (x.get("studentId").asLong() == g) row = x;
+        assertEquals(1000, row.get("bd").asLong());
+        assertEquals(12000, row.get("charged").asLong());
+        assertEquals(14000, row.get("received").asLong());
+        assertEquals(-1000, row.get("cd").asLong());
+        assertFalse(row.get("matchesExcel").asBoolean());              // receipts 14000 vs Excel 13000
+
+        JsonNode book = body(call(get("/api/fees/students/" + g), secretary));
+        assertEquals(2, book.get("terms").size());
+        assertEquals(-1000, book.get("terms").get(1).get("bd").asLong());  // the credit did not disappear
+        assertEquals(1000, book.get("balance").asLong());                  // −1000 + 8000 − 6000
+
+        JsonNode sum = body(call(get("/api/fees/terms/2026/1"), secretary));
+        assertEquals(1, sum.get("total").get("mismatches").asLong());
+        assertEquals("6914", sum.get("receiptNumbers").get("cancelled").get(0).asText());
+        assertEquals(0, sum.get("receiptNumbers").get("gaps").size());     // 6913, 6914 (cancelled), 6915
+
+        // Closed term: nothing can change
+        long rid = body(call(get("/api/fees/students/" + g + "/receipts").param("year", "2026").param("term", "1"), secretary)).get(0).get("receiptId").asLong();
+        jdbc.update("INSERT INTO fee_terms_closed (academic_year, term, closed_by, closed_at) VALUES ('2026', 1, 'test', now())");
+        call(delete("/api/fees/receipts/" + rid), secretary).andExpect(status().isBadRequest());
+
+        // Only the office and the superadmin see fees
+        call(get("/api/fees/terms/2026/1"), teacher).andExpect(status().isForbidden());
+        call(get("/api/fees/terms/2026/1"), head).andExpect(status().isForbidden());
+        call(get("/api/fees/terms/2026/1"), admin).andExpect(status().isForbidden());
     }
 
     // ── transfer letter ──
