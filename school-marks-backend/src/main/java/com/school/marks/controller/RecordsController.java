@@ -36,6 +36,7 @@ public class RecordsController {
     private final MarkService markService;
     private final com.school.marks.service.OfficeService office;
     private final com.school.marks.service.OfficePrintService printService;
+    private final com.school.marks.service.TransferLetterService letters;
 
     // ── Front desk ──
 
@@ -91,6 +92,25 @@ public class RecordsController {
         }
         return ResponseEntity.ok()
                 .header("Content-Disposition", "inline; filename=\"" + name + ".pdf\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdf);
+    }
+
+    // ── Transfer letter (learners who left or finished Grade 9) ──
+
+    /** What the letter will say and which details the office must still give */
+    @GetMapping("/students/{studentId}/transfer-letter")
+    public Map<String, Object> transferLetterInfo(@PathVariable Long studentId) {
+        return letters.info(studentId);
+    }
+
+    /** Saves the missing details (if any), logs the letter and returns the PDF */
+    @PostMapping("/students/{studentId}/transfer-letter")
+    public ResponseEntity<byte[]> transferLetter(@PathVariable Long studentId,
+                                                 @RequestBody(required = false) Map<String, Object> body) throws Exception {
+        byte[] pdf = letters.issue(studentId, body == null ? Map.of() : body);
+        return ResponseEntity.ok()
+                .header("Content-Disposition", "inline; filename=\"Transfer letter.pdf\"")
                 .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
                 .body(pdf);
     }

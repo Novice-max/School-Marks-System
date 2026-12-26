@@ -25,6 +25,7 @@ import ActivityLog          from './pages/superadmin/ActivityLog';
 import AdminsPage           from './pages/superadmin/AdminsPage';
 import SubjectsManager      from './pages/superadmin/SubjectsManager';
 import SchoolYearPage       from './pages/superadmin/SchoolYearPage';
+import TransferLettersPage  from './pages/superadmin/TransferLettersPage';
 import FrontDeskPage        from './pages/records/FrontDeskPage';
 import AdmitPage            from './pages/records/AdmitPage';
 import LearnerFilePage      from './pages/records/LearnerFilePage';
@@ -65,6 +66,7 @@ function AppRoutes() {
       {/* ── Control Room (superadmin only, own layout) ── */}
       <Route path="/superadmin"          element={<PrivateRoute roles={SUPER_ROLES} shell="super"><ControlRoom /></PrivateRoute>} />
       <Route path="/superadmin/activity" element={<PrivateRoute roles={SUPER_ROLES} shell="super"><ActivityLog /></PrivateRoute>} />
+      <Route path="/superadmin/letters"  element={<PrivateRoute roles={SUPER_ROLES} shell="super"><TransferLettersPage /></PrivateRoute>} />
       <Route path="/superadmin/admins"   element={<PrivateRoute roles={SUPER_ROLES} shell="super"><AdminsPage /></PrivateRoute>} />
       <Route path="/superadmin/subjects" element={<PrivateRoute roles={SUPER_ROLES} shell="super"><SubjectsManager /></PrivateRoute>} />
       <Route path="/superadmin/school-year" element={<PrivateRoute roles={SUPER_ROLES} shell="super"><SchoolYearPage /></PrivateRoute>} />

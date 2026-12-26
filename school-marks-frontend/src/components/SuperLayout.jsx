@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { Gauge, Activity, ShieldCheck, BookOpen, CalendarClock, Sun, Moon, LogOut, ArrowUpRight } from 'lucide-react';
+import { Gauge, Activity, ShieldCheck, BookOpen, CalendarClock, FileCheck, Sun, Moon, LogOut, ArrowUpRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSuperTheme } from './superTheme';
 
@@ -10,6 +10,7 @@ const NAV = [
   { to: '/superadmin/admins',   label: 'Admins',    icon: ShieldCheck },
   { to: '/superadmin/subjects', label: 'Subjects',  icon: BookOpen },
   { to: '/superadmin/school-year', label: 'School year', icon: CalendarClock },
+  { to: '/superadmin/letters', label: 'Letters', icon: FileCheck },
 ];
 
 function useNairobiClock() {

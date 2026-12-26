@@ -54,6 +54,9 @@ public class Student {
     @Column(length = 120)
     private String previousSchool;
 
+    /** Class the learner joined in (grade level, -2 = Playgroup). Only needed when the system can't tell from its own history. */
+    private Integer admissionGradeLevel;
+
     // Kept for the existing code: always equal to (status == ACTIVE).
     // Change it only through setStatus(), never directly.
     @Builder.Default
