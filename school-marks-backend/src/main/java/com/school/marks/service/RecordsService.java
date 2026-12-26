@@ -134,6 +134,18 @@ public class RecordsService {
         if (body.containsKey("parentContact")) s.setParentContact(str(body, "parentContact"));
         if (body.containsKey("admissionDate")) { LocalDate d = date(body, "admissionDate"); checkAdmissionDate(d); s.setAdmissionDate(d); }
         if (body.containsKey("previousSchool")) s.setPreviousSchool(str(body, "previousSchool"));
+        if (body.containsKey("admissionGradeLevel")) {
+            String g = str(body, "admissionGradeLevel");
+            if (g == null) s.setAdmissionGradeLevel(null);
+            else {
+                int grade;
+                try { grade = Integer.parseInt(g); } catch (NumberFormatException e) { throw new IllegalArgumentException("Unknown class"); }
+                if (grade < -2 || grade > 9) throw new IllegalArgumentException("Unknown class");
+                if (s.getClassRoom() != null && grade > s.getClassRoom().getGradeLevel())
+                    throw new IllegalArgumentException("The class joined in can't be above the learner's class");
+                s.setAdmissionGradeLevel(grade);
+            }
+        }
         applyIdentifiers(s, body);
 
         Student saved = studentRepository.save(s);
@@ -396,7 +408,7 @@ public class RecordsService {
         return "name=" + s.getFullName() + "; adm=" + nz(s.getAdmissionNumber()) + "; gender=" + nz(s.getGender())
                 + "; dob=" + nz(s.getDateOfBirth()) + "; kemis=" + nz(s.getKemisUli())
                 + "; assessment=" + nz(s.getAssessmentNumber()) + "; birthCert=" + nz(s.getBirthCertificateNumber())
-                + "; admitted=" + nz(s.getAdmissionDate()) + "; previousSchool=" + nz(s.getPreviousSchool())
+                + "; admitted=" + nz(s.getAdmissionDate()) + "; joinedGrade=" + nz(s.getAdmissionGradeLevel()) + "; previousSchool=" + nz(s.getPreviousSchool())
                 + "; parentContact=" + nz(s.getParentContact());
     }
 
