@@ -431,6 +431,8 @@ public class RecordsService {
     private static String gender(Map<String, Object> body) {
         String g = str(body, "gender");
         if (g == null) return null;
+        if (g.equalsIgnoreCase("M")) return "Male";      // older records use M / F
+        if (g.equalsIgnoreCase("F")) return "Female";
         String norm = g.substring(0, 1).toUpperCase() + g.substring(1).toLowerCase();
         if (!GENDERS.contains(norm)) throw new IllegalArgumentException("Gender must be Male or Female");
         return norm;

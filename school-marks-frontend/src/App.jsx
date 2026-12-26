@@ -1,7 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { ThemeProvider } from './context/ThemeContext';
+import { ThemeProvider, OfficeTheme } from './context/ThemeContext';
 import { homeFor } from './utils/roles';
 import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
@@ -25,6 +25,11 @@ import ActivityLog          from './pages/superadmin/ActivityLog';
 import AdminsPage           from './pages/superadmin/AdminsPage';
 import SubjectsManager      from './pages/superadmin/SubjectsManager';
 import SchoolYearPage       from './pages/superadmin/SchoolYearPage';
+import FrontDeskPage        from './pages/records/FrontDeskPage';
+import FindLearnerPage      from './pages/records/FindLearnerPage';
+import AdmitPage            from './pages/records/AdmitPage';
+import LearnerFilePage      from './pages/records/LearnerFilePage';
+import MissingListPage      from './pages/records/MissingListPage';
 
 const ADMIN_ROLES   = ['ADMIN', 'HEADTEACHER', 'SUPERADMIN'];   // superadmin can do everything an admin can
 const TEACHER_ROLES = ['TEACHER', 'HEADTEACHER'];                // the headteacher still teaches
@@ -41,7 +46,9 @@ function PrivateRoute({ children, roles = ANY_ROLE, shell = 'school' }) {
   if (!user) return <Navigate to="/login" replace />;
   if (user.isFirstLogin) return <Navigate to="/change-password" replace />;
   if (!roles.includes(user.role)) return <Navigate to={homeFor(user.role)} replace />;
-  return shell === 'super' ? <SuperLayout>{children}</SuperLayout> : <Layout>{children}</Layout>;
+  if (shell === 'super') return <SuperLayout>{children}</SuperLayout>;
+  // The school office (secretary) gets its own teal look
+  return <OfficeTheme active={user.role === 'SECRETARY'}><Layout>{children}</Layout></OfficeTheme>;
 }
 
 function AppRoutes() {
@@ -74,8 +81,13 @@ function AppRoutes() {
       <Route path="/admin/subjects"    element={<Navigate to={user?.role === 'SUPERADMIN' ? '/superadmin/subjects' : '/admin'} replace />} />
 
       {/* ── School office (secretary): student records + reports ── */}
-      <Route path="/records"           element={<PrivateRoute roles={RECORDS_ROLES}><StudentsPage /></PrivateRoute>} />
-      <Route path="/records/reports"   element={<PrivateRoute roles={RECORDS_ROLES}><ReportsPage /></PrivateRoute>} />
+      <Route path="/records"                element={<PrivateRoute roles={RECORDS_ROLES}><FrontDeskPage /></PrivateRoute>} />
+      <Route path="/records/find"           element={<PrivateRoute roles={RECORDS_ROLES}><FindLearnerPage /></PrivateRoute>} />
+      <Route path="/records/admit"          element={<PrivateRoute roles={RECORDS_ROLES}><AdmitPage /></PrivateRoute>} />
+      <Route path="/records/classes"        element={<PrivateRoute roles={RECORDS_ROLES}><StudentsPage /></PrivateRoute>} />
+      <Route path="/records/learner/:id"    element={<PrivateRoute roles={RECORDS_ROLES}><LearnerFilePage /></PrivateRoute>} />
+      <Route path="/records/missing/:key"   element={<PrivateRoute roles={RECORDS_ROLES}><MissingListPage /></PrivateRoute>} />
+      <Route path="/records/reports"        element={<PrivateRoute roles={RECORDS_ROLES}><ReportsPage /></PrivateRoute>} />
 
       {/* ── Teacher (no Reports page — downloads are admin-only) ── */}
       <Route path="/teacher"           element={<PrivateRoute roles={TEACHER_ROLES}><TeacherDashboard /></PrivateRoute>} />

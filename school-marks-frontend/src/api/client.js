@@ -57,6 +57,10 @@ export const updateTeacher       = (id, data) => api.put(`/admin/teachers/${id}`
 
 // ── Records (students, guardians) — secretary + admins; headteacher read-only ──
 export const getNextAdmissionNumber = ()               => api.get('/records/next-admission-number');
+export const getOfficeSummary       = ()               => api.get('/records/summary');
+export const getMissingRecords      = (key)            => api.get(`/records/missing/${key}`);
+export const getMyActivity          = ()               => api.get('/records/my-activity');
+export const findLearners           = (q)              => api.get('/records/find', { params: { q } });
 export const searchStudents         = (q)              => api.get('/records/students/search', { params: { q } });
 export const getStudentProfile      = (id)             => api.get(`/records/students/${id}`);
 export const admitStudent           = (data)           => api.post('/records/students', data);

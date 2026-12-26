@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   getClasses, getAcademicYears, getStudentsByClass, searchStudents, getStudentProfile, admitStudent,
   updateStudent, markStudentLeft, reactivateStudent, getLatestMarks, getNextAdmissionNumber,
@@ -77,6 +78,11 @@ export default function StudentsPage() {
   const { user } = useAuth();
   const canWrite    = canWriteRecords(user);   // secretary, admin, superadmin
   const marksEditor = canEditMarks(user);      // admin side only; the secretary sees marks read-only
+  // Under /records (the school office) a learner opens as a full page, and admitting has its own page
+  const officeMode  = useLocation().pathname.startsWith('/records');
+  const navigate    = useNavigate();
+  const [params]    = useSearchParams();
+  const openLearner = (st) => officeMode ? navigate(`/records/learner/${st.studentId}`) : openPanel(st);
 
   const [classes,      setClasses]      = useState([]);
   const [students,     setStudents]     = useState([]);
@@ -130,6 +136,7 @@ export default function StudentsPage() {
       .then(([c, y]) => {
         const cur = y.data.find(x => x.isCurrent);
         setClasses(cur ? c.data.filter(x => x.academicYear === cur.academicYear) : c.data);
+        if (params.get('class')) setSelClass(params.get('class'));
       })
       .catch(() => toast.error('Failed to load classes'));
   }, []);
@@ -314,7 +321,7 @@ export default function StudentsPage() {
 
   return (
     <div>
-      <h1 style={s.title}>👨‍🎓 Students</h1>
+      <h1 style={s.title}>{officeMode ? '📋 Class lists' : '👨‍🎓 Students'}</h1>
 
       {/* ══════ DETAIL PANEL ══════ */}
       <SlideOutPanel open={!!panelStudent} onClose={() => setPanelStudent(null)} title="Student Details">
@@ -654,7 +661,7 @@ export default function StudentsPage() {
                 <thead><tr>{['#','Student','Adm No.','Class','Gender','Status'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
                 <tbody>
                   {globalResults.map((st, i) => (
-                    <tr key={st.studentId} onClick={() => openPanel(st)}
+                    <tr key={st.studentId} onClick={() => openLearner(st)}
                       style={{ ...s.rowBg(i), cursor: 'pointer', transition: 'background 0.1s' }}
                       onMouseEnter={e => e.currentTarget.style.background = t.accentSubtle}
                       onMouseLeave={e => e.currentTarget.style.background = s.rowBg(i).background}>
@@ -691,7 +698,13 @@ export default function StudentsPage() {
       )}
 
       {/* ══════ ADD STUDENT FORM ══════ */}
-      {selClass && !showGlobalMode && canWrite && (
+      {officeMode && canWrite && !showGlobalMode && (
+        <div style={{ marginBottom: 16 }}>
+          <button style={s.btn} onClick={() => navigate('/records/admit')}>+ Admit a learner</button>
+        </div>
+      )}
+
+      {selClass && !showGlobalMode && canWrite && !officeMode && (
         <div style={s.card}>
           <h3 style={s.cardTitle}>Admit a Learner</h3>
           <form onSubmit={submit} style={s.form}>
@@ -746,7 +759,7 @@ export default function StudentsPage() {
                 <thead><tr>{['#','Student','Adm No.','Gender','Parent Contact', ...(canWrite ? [''] : [])].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
                 <tbody>
                   {filtered.map((st, i) => (
-                    <tr key={st.studentId} onClick={() => openPanel(st)}
+                    <tr key={st.studentId} onClick={() => openLearner(st)}
                       style={{ ...s.rowBg(i), cursor: 'pointer', transition: 'background 0.1s', ...(st.isActive === false ? { opacity: 0.6 } : {}) }}
                       onMouseEnter={e => { if (st.isActive !== false) e.currentTarget.style.background = t.accentSubtle; }}
                       onMouseLeave={e => { e.currentTarget.style.background = s.rowBg(i).background; }}>
