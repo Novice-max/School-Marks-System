@@ -92,7 +92,7 @@ export default function ClassFeesPage() {
         <div style={s.tableWrap}>
           <table style={s.table}>
             <thead><tr>
-              <th style={s.th}>Adm</th><th style={s.th}>Learner</th><th style={thr}>B/d</th><th style={thr}>Charged</th>
+              <th style={s.th}>Adm</th><th style={s.th}>Learner</th><th style={thr}>BBF</th><th style={thr}>Charged</th>
               <th style={thr}>Received</th><th style={thr}>C/d</th><th style={thr}>Excel "paid"</th><th style={s.th}>Receipts vs Excel</th>
             </tr></thead>
             <tbody>

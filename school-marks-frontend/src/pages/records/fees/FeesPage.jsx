@@ -29,7 +29,7 @@ export default function FeesPage() {
     <div>
       <h1 style={{ ...s.title, marginBottom: 6 }}>Fees · black book</h1>
       <p style={{ color: t.textMuted, marginTop: 0, marginBottom: 18, fontSize: 14 }}>
-        Balance b/d + charges − receipts = balance c/d. "Cr" means the learner is in credit (paid ahead); it carries to the next term.
+        BBF + charges − receipts = balance c/d (carried to next term as its BBF). "Cr" means the learner is in credit (paid ahead).
       </p>
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18, alignItems: 'center' }}>
@@ -53,9 +53,9 @@ export default function FeesPage() {
               <div style={s.tableWrap}>
                 <table style={s.table}>
                   <thead><tr>
-                    <th style={s.th}>Class</th><th style={thr}>Learners</th><th style={thr}>Balance b/d</th>
+                    <th style={s.th}>Class</th><th style={thr}>Learners</th><th style={thr}>BBF</th>
                     <th style={thr}>Charged</th><th style={thr}>Received</th><th style={thr}>Balance c/d</th>
-                    <th style={thr}>Excel "paid"</th><th style={thr}>Not matching Excel</th>
+                    <th style={thr}>Excel "paid"</th><th style={thr}>Receipts ≠ Excel</th>
                   </tr></thead>
                   <tbody>
                     {data.classes.length === 0 && <tr><td colSpan={8} style={s.empty}>No charges or learners for this term yet.</td></tr>}
@@ -82,6 +82,11 @@ export default function FeesPage() {
                 </table>
               </div>
             </div>
+
+            <p style={{ color: t.textMuted, fontSize: 13, marginTop: -8, marginBottom: 20 }}>
+              <b>Receipts ≠ Excel</b> counts the learners whose typed receipts don't yet add up to the Excel's AMOUNT PAID.
+              It goes down to ✓ as receipts are typed; whatever is left at the end is the list for the manager to explain.
+            </p>
 
             <div style={s.card}>
               <h3 style={s.cardTitle}>Receipt numbers · Term {term} {year}</h3>
