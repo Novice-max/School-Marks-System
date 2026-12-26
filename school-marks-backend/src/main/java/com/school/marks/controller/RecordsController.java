@@ -35,6 +35,7 @@ public class RecordsController {
     private final MarkRepository markRepository;
     private final MarkService markService;
     private final com.school.marks.service.OfficeService office;
+    private final com.school.marks.service.OfficePrintService printService;
 
     // ── Front desk ──
 
@@ -57,6 +58,41 @@ public class RecordsController {
         if (!year.matches("\\d{4}")) throw new IllegalArgumentException("Year must look like 2027");
         if (term < 0 || term > 3) throw new IllegalArgumentException("Term must be 1, 2 or 3");
         return office.movement(year, term);
+    }
+
+    // ── Printed lists (PDF) ──
+
+    /** type = register | admission | movement. Register and admission list: current year, one class or all. */
+    @GetMapping("/print/{type}")
+    public ResponseEntity<byte[]> print(@PathVariable String type,
+                                        @RequestParam(required = false) Long classId,
+                                        @RequestParam(defaultValue = "1") int term,
+                                        @RequestParam(required = false) String year) throws Exception {
+        if (term < 0 || term > 3) throw new IllegalArgumentException("Term must be 1, 2 or 3");
+        byte[] pdf;
+        String name;
+        switch (type) {
+            case "register" -> {
+                if (term == 0) throw new IllegalArgumentException("Choose a term");
+                pdf = printService.register(classId, term);
+                name = "Class register Term " + term;
+            }
+            case "admission" -> {
+                if (term == 0) throw new IllegalArgumentException("Choose a term");
+                pdf = printService.admissionList(classId, term);
+                name = "Admission numbers Term " + term;
+            }
+            case "movement" -> {
+                if (year == null || !year.matches("\\d{4}")) throw new IllegalArgumentException("Year must look like 2027");
+                pdf = printService.movement(year, term);
+                name = "Learner movement " + (term == 0 ? year : "Term " + term + " " + year);
+            }
+            default -> throw new IllegalArgumentException("Unknown list: " + type);
+        }
+        return ResponseEntity.ok()
+                .header("Content-Disposition", "inline; filename=\"" + name + ".pdf\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdf);
     }
 
     /** Every exam this learner has marks in, newest first (for the Marks tab) */

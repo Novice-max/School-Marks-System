@@ -63,6 +63,7 @@ export const getMyActivity          = ()               => api.get('/records/my-a
 export const findLearners           = (q)              => api.get('/records/find', { params: { q } });
 export const getClassLists          = (classId)        => api.get('/records/lists/classes', { params: classId ? { classId } : {} });
 export const getMovement            = (year, term)     => api.get('/records/movement', { params: { year, term } });
+export const printOfficeList = (type, params)        => api.get(`/records/print/${type}`, { params, responseType: 'blob' });
 export const getLearnerExams        = (id)             => api.get(`/records/students/${id}/exams`);
 export const getLearnerExamMarks    = (id, examId)     => api.get(`/records/students/${id}/marks/${examId}`);
 export const searchStudents         = (q)              => api.get('/records/students/search', { params: { q } });

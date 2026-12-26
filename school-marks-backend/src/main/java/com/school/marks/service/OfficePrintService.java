@@ -1,0 +1,405 @@
+package com.school.marks.service;
+
+import com.itextpdf.io.font.constants.StandardFonts;
+import com.itextpdf.io.image.ImageDataFactory;
+import com.itextpdf.kernel.colors.Color;
+import com.itextpdf.kernel.colors.ColorConstants;
+import com.itextpdf.kernel.colors.DeviceRgb;
+import com.itextpdf.kernel.events.PdfDocumentEvent;
+import com.itextpdf.kernel.font.PdfFont;
+import com.itextpdf.kernel.font.PdfFontFactory;
+import com.itextpdf.kernel.geom.PageSize;
+import com.itextpdf.kernel.geom.Rectangle;
+import com.itextpdf.kernel.pdf.PdfDocument;
+import com.itextpdf.kernel.pdf.PdfPage;
+import com.itextpdf.kernel.pdf.PdfWriter;
+import com.itextpdf.kernel.pdf.canvas.PdfCanvas;
+import com.itextpdf.kernel.pdf.extgstate.PdfExtGState;
+import com.itextpdf.kernel.pdf.xobject.PdfImageXObject;
+import com.itextpdf.layout.Document;
+import com.itextpdf.layout.borders.Border;
+import com.itextpdf.layout.borders.SolidBorder;
+import com.itextpdf.layout.element.AreaBreak;
+import com.itextpdf.layout.element.Cell;
+import com.itextpdf.layout.element.Image;
+import com.itextpdf.layout.element.Paragraph;
+import com.itextpdf.layout.element.Table;
+import com.itextpdf.layout.properties.TextAlignment;
+import com.itextpdf.layout.properties.UnitValue;
+import com.itextpdf.layout.properties.VerticalAlignment;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+
+/**
+ * Printed lists for the school office, as A4 portrait PDFs with the school
+ * letterhead and a faint logo watermark: class registers, the admission
+ * numbers list and the learner movement report.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class OfficePrintService {
+
+    private final OfficeService office;
+    private final AcademicYearService academicYearService;
+
+    private static final Color NAVY = new DeviceRgb(45, 27, 112);
+    private static final Color TINT = new DeviceRgb(232, 229, 241);   // light navy for table heads
+    private static final Color LINE = new DeviceRgb(110, 110, 110);
+    private static final Color MUTED = new DeviceRgb(90, 90, 90);
+    private static final float MARGIN = 34f;                         // 12 mm
+    private static final float ROW_H = 15.6f;                        // 5.5 mm: 35 learners fit on one page
+    private static final String SCHOOL = "SANTA ANA CALM WATERS ACADEMY & J.S.S";
+    private static final String MOTTO = "Serving God & Humanity";
+    private static final String ADDRESS = "P.O. Box 65039-00618 Ruaraka  ·  0722 479 793  ·  calmwaters91@gmail.com";
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
+    private static final DateTimeFormatter LONG = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH);
+
+    private static byte[] logoBytes;
+
+    private static synchronized byte[] logo() {
+        if (logoBytes == null) {
+            try (InputStream in = OfficePrintService.class.getResourceAsStream("/static/office_logo.png")) {
+                logoBytes = in == null ? new byte[0] : in.readAllBytes();
+            } catch (Exception e) {
+                log.warn("Office logo could not be read", e);
+                logoBytes = new byte[0];
+            }
+        }
+        return logoBytes;
+    }
+
+    /** One PDF being written, with its fonts and logo. */
+    private static final class Pdf {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final PdfDocument pdf = new PdfDocument(new PdfWriter(out));
+        final Document doc;
+        final PdfFont reg, bold, italic;
+        final PdfImageXObject logo;
+
+        Pdf() throws Exception {
+            reg = PdfFontFactory.createFont(StandardFonts.HELVETICA);
+            bold = PdfFontFactory.createFont(StandardFonts.HELVETICA_BOLD);
+            italic = PdfFontFactory.createFont(StandardFonts.HELVETICA_OBLIQUE);
+            byte[] b = logo();
+            PdfImageXObject x = null;
+            if (b.length > 0) {
+                try { x = new PdfImageXObject(ImageDataFactory.create(b)); }
+                catch (Exception e) { log.warn("Office logo could not be decoded", e); }
+            }
+            logo = x;
+            pdf.setDefaultPageSize(PageSize.A4);
+            pdf.addEventHandler(PdfDocumentEvent.END_PAGE, this::decorate);
+            doc = new Document(pdf, PageSize.A4);
+            doc.setMargins(MARGIN, MARGIN, MARGIN + 6, MARGIN);
+            doc.setFont(reg).setFontSize(9);
+        }
+
+        /** Watermark behind the page, printed date and page number at the bottom. */
+        private void decorate(com.itextpdf.kernel.events.Event e) {
+            try {
+                PdfDocumentEvent de = (PdfDocumentEvent) e;
+                PdfPage page = de.getPage();
+                Rectangle ps = page.getPageSize();
+                if (logo != null) {
+                    float w = 354f;                                   // 125 mm
+                    float h = w * logo.getHeight() / logo.getWidth();
+                    PdfCanvas under = new PdfCanvas(page.newContentStreamBefore(), page.getResources(), pdf);
+                    under.saveState().setExtGState(new PdfExtGState().setFillOpacity(0.07f));
+                    under.addXObjectWithTransformationMatrix(logo, w, 0, 0, h,
+                            (ps.getWidth() - w) / 2, (ps.getHeight() - h) / 2 - 20);
+                    under.restoreState().release();
+                }
+                PdfCanvas over = new PdfCanvas(page);
+                String printed = "Printed " + LocalDate.now(ZoneId.of("Africa/Nairobi")).format(LONG);
+                String num = "Page " + pdf.getPageNumber(page);
+                over.beginText().setFontAndSize(reg, 7.5f).setFillColor(MUTED)
+                        .moveText(MARGIN, 20).showText(printed).endText();
+                over.beginText().setFontAndSize(reg, 7.5f).setFillColor(MUTED)
+                        .moveText(ps.getWidth() - MARGIN - reg.getWidth(num, 7.5f), 20).showText(num).endText();
+                over.release();
+            } catch (Exception ex) {
+                log.warn("Page decoration failed", ex);   // never lose the list over a watermark
+            }
+        }
+
+        byte[] finish() {
+            doc.close();
+            return out.toByteArray();
+        }
+
+        // ── building blocks ──
+
+        /** Logo, school name, motto, address, navy title band and the info row. */
+        void header(String title, String[][] info) {
+            Table h = new Table(UnitValue.createPointArray(new float[]{68, 391, 68})).useAllAvailableWidth();
+            Cell lc = new Cell().setBorder(Border.NO_BORDER).setPadding(0).setVerticalAlignment(VerticalAlignment.MIDDLE);
+            if (logo != null) lc.add(new Image(logo).setWidth(60));
+            h.addCell(lc);
+            Cell mid = new Cell().setBorder(Border.NO_BORDER).setTextAlignment(TextAlignment.CENTER)
+                    .setVerticalAlignment(VerticalAlignment.MIDDLE).setPadding(0);
+            mid.add(new Paragraph(SCHOOL).setFont(bold).setFontSize(15).setFontColor(NAVY).setMargin(0));
+            mid.add(new Paragraph(MOTTO).setFont(italic).setFontSize(8.5f).setFontColor(MUTED).setMarginTop(2).setMarginBottom(0));
+            mid.add(new Paragraph(ADDRESS).setFontSize(8.5f).setFontColor(MUTED).setMarginTop(2).setMarginBottom(0));
+            h.addCell(mid);
+            h.addCell(new Cell().setBorder(Border.NO_BORDER));
+            h.setBorderBottom(new SolidBorder(NAVY, 2.2f)).setMarginBottom(7);
+            for (int k = 0; k < 3; k++) h.getCell(0, k).setPaddingBottom(6);
+            doc.add(h);
+
+            doc.add(new Paragraph(title).setFont(bold).setFontSize(11).setCharacterSpacing(2)
+                    .setFontColor(ColorConstants.WHITE).setBackgroundColor(NAVY)
+                    .setTextAlignment(TextAlignment.CENTER).setPadding(4).setMargin(0).setMarginBottom(7));
+
+            Table row = new Table(UnitValue.createPercentArray(info.length)).useAllAvailableWidth().setMarginBottom(8);
+            for (String[] kv : info) {
+                Cell c = new Cell().setBorder(new SolidBorder(new DeviceRgb(150, 150, 150), 0.6f)).setPadding(4).setPaddingLeft(6);
+                c.add(new Paragraph(kv[0].toUpperCase(Locale.ROOT)).setFontSize(6.5f).setFontColor(MUTED)
+                        .setCharacterSpacing(0.5f).setMargin(0));
+                c.add(new Paragraph(kv[1]).setFont(bold).setFontSize(9.5f).setMargin(0).setMarginTop(1));
+                row.addCell(c);
+            }
+            doc.add(row);
+        }
+
+        Cell th(String text, TextAlignment align) { return th(text, align, 1, 1); }
+
+        Cell th(String text, TextAlignment align, int rows, int cols) {
+            return new Cell(rows, cols).add(new Paragraph(text).setMargin(0)).setFont(bold).setFontSize(8).setFontColor(NAVY)
+                    .setBackgroundColor(TINT).setBorder(new SolidBorder(LINE, 0.6f)).setTextAlignment(align)
+                    .setVerticalAlignment(VerticalAlignment.MIDDLE).setPaddingTop(1).setPaddingBottom(1).setPaddingLeft(4).setPaddingRight(4);
+        }
+
+        Cell td(String text, TextAlignment align) { return td(text, align, 1); }
+
+        Cell td(String text, TextAlignment align, int cols) {
+            return new Cell(1, cols).add(new Paragraph(text == null ? "" : text).setMargin(0).setMultipliedLeading(1.05f))
+                    .setFontSize(9).setBorder(new SolidBorder(LINE, 0.6f)).setTextAlignment(align)
+                    .setVerticalAlignment(VerticalAlignment.MIDDLE).setHeight(ROW_H)
+                    .setPaddingTop(0).setPaddingBottom(0).setPaddingLeft(4).setPaddingRight(4);
+        }
+
+        void section(String text) {
+            doc.add(new Paragraph(text).setFont(bold).setFontSize(10.5f).setFontColor(NAVY)
+                    .setBorderBottom(new SolidBorder(new DeviceRgb(200, 200, 200), 0.6f))
+                    .setMarginTop(8).setMarginBottom(4).setPaddingBottom(2));
+        }
+
+        /** Signature lines: a top rule over each label, side by side. */
+        void signatures(String... labels) {
+            Table t = new Table(UnitValue.createPercentArray(new float[]{46, 8, 46})).useAllAvailableWidth().setMarginTop(22);
+            for (int i = 0; i < 2; i++) {
+                if (i == 1) t.addCell(new Cell().setBorder(Border.NO_BORDER));
+                String l = i < labels.length ? labels[i] : null;
+                Cell c = new Cell().setBorder(Border.NO_BORDER).setPadding(0).setPaddingTop(2);
+                if (l != null) c.setBorderTop(new SolidBorder(ColorConstants.BLACK, 0.8f)).add(new Paragraph(l).setMargin(0).setFontSize(9));
+                t.addCell(c);
+            }
+            doc.add(t);
+        }
+    }
+
+    // ═══════════════════════ class register ═══════════════════════
+
+    public byte[] register(Long classId, int term) throws Exception {
+        String year = academicYearService.currentYear();
+        List<Map<String, Object>> classes = office.classLists(classId);
+        if (classes.isEmpty()) throw new IllegalArgumentException("No class found");
+        Pdf p = new Pdf();
+        String[] days = {"M", "T", "W", "T", "F", "M", "T", "W", "T", "F"};
+        boolean first = true;
+        for (Map<String, Object> c : classes) {
+            if (!first) p.doc.add(new AreaBreak());
+            first = false;
+            List<Map<String, Object>> learners = learners(c);
+            p.header("CLASS REGISTER", new String[][]{
+                    {"Class", shortName(c)}, {"Term", "Term " + term + " · " + year},
+                    {"Class teacher", teacher(c)}, {"Learners", String.valueOf(learners.size())}});
+
+            float[] w = new float[14];
+            w[0] = 20; w[1] = 34; w[2] = 153; w[3] = 23;
+            for (int i = 4; i < 14; i++) w[i] = 29.7f;
+            Table t = new Table(UnitValue.createPointArray(w)).useAllAvailableWidth().setFixedLayout();
+            t.addHeaderCell(p.th("#", TextAlignment.CENTER, 2, 1));
+            t.addHeaderCell(p.th("Adm", TextAlignment.LEFT, 2, 1));
+            t.addHeaderCell(p.th("Name", TextAlignment.LEFT, 2, 1));
+            t.addHeaderCell(p.th("Sex", TextAlignment.CENTER, 2, 1));
+            for (int k = 0; k < 2; k++)
+                t.addHeaderCell(p.th("Week ____  from ____/____", TextAlignment.CENTER, 1, 5).setFontSize(7));
+            for (String d : days) t.addHeaderCell(p.th(d, TextAlignment.CENTER).setPadding(1));
+            int i = 0;
+            for (Map<String, Object> l : learners) {
+                t.addCell(p.td(String.valueOf(++i), TextAlignment.CENTER).setFontColor(MUTED));
+                t.addCell(p.td(str(l.get("admission_number")), TextAlignment.LEFT));
+                t.addCell(p.td(fullName(l), TextAlignment.LEFT));
+                t.addCell(p.td(sexLetter(l), TextAlignment.CENTER));
+                for (int k = 0; k < 10; k++) t.addCell(p.td("", TextAlignment.CENTER).setPadding(0));
+            }
+            t.addCell(p.td("Present (count)", TextAlignment.LEFT, 4).setFont(p.bold).setBackgroundColor(new DeviceRgb(240, 238, 246)));
+            for (int k = 0; k < 10; k++) t.addCell(p.td("", TextAlignment.CENTER).setPadding(0));
+            p.doc.add(t);
+            p.signatures("Class teacher's signature", "Head teacher's signature");
+        }
+        return p.finish();
+    }
+
+    // ═══════════════════════ admission numbers list ═══════════════════════
+
+    public byte[] admissionList(Long classId, int term) throws Exception {
+        String year = academicYearService.currentYear();
+        List<Map<String, Object>> classes = office.classLists(classId);
+        if (classes.isEmpty()) throw new IllegalArgumentException("No class found");
+        Pdf p = new Pdf();
+        boolean first = true;
+        for (Map<String, Object> c : classes) {
+            if (!first) p.doc.add(new AreaBreak());
+            first = false;
+            List<Map<String, Object>> learners = new ArrayList<>(learners(c));
+            learners.sort(Comparator.comparingLong(l -> admNo(str(l.get("admission_number")))));
+            p.header("ADMISSION NUMBERS LIST", new String[][]{
+                    {"Class", shortName(c)}, {"Term", "Term " + term + " · " + year},
+                    {"Class teacher", teacher(c)}, {"Learners", String.valueOf(learners.size())}});
+            Table t = new Table(UnitValue.createPointArray(new float[]{26, 58, 373, 70})).useAllAvailableWidth().setFixedLayout();
+            t.addHeaderCell(p.th("#", TextAlignment.CENTER));
+            t.addHeaderCell(p.th("Adm No.", TextAlignment.LEFT));
+            t.addHeaderCell(p.th("Name", TextAlignment.LEFT));
+            t.addHeaderCell(p.th("Gender", TextAlignment.LEFT));
+            int i = 0;
+            for (Map<String, Object> l : learners) {
+                t.addCell(p.td(String.valueOf(++i), TextAlignment.CENTER).setFontColor(MUTED));
+                t.addCell(p.td(str(l.get("admission_number")), TextAlignment.LEFT));
+                t.addCell(p.td(fullName(l), TextAlignment.LEFT));
+                String s = sexLetter(l);
+                t.addCell(p.td(s.equals("M") ? "Male" : s.equals("F") ? "Female" : "", TextAlignment.LEFT));
+            }
+            p.doc.add(t);
+        }
+        return p.finish();
+    }
+
+    // ═══════════════════════ learner movement ═══════════════════════
+
+    @SuppressWarnings("unchecked")
+    public byte[] movement(String year, int term) throws Exception {
+        Map<String, Object> m = office.movement(year, term);
+        List<Map<String, Object>> joined = (List<Map<String, Object>>) m.get("newcomers");
+        List<Map<String, Object>> left = (List<Map<String, Object>>) m.get("leavers");
+        List<Map<String, Object>> rows = office.movementByClass(year, term, joined, left);
+        int start = 0, now = 0;
+        for (Map<String, Object> r : rows) { start += (int) r.get("start"); now += (int) r.get("end"); }
+        String period = term == 0 ? "School year " + year : "Term " + term + " · " + year;
+
+        Pdf p = new Pdf();
+        p.header("LEARNER MOVEMENT", new String[][]{
+                {"Period", period}, {"Roll at start", String.valueOf(start)},
+                {"Joined / Left", "+" + joined.size() + " / -" + left.size()}, {"Roll at end", String.valueOf(now)}});
+
+        p.section("Summary by class");
+        Table s = new Table(UnitValue.createPercentArray(new float[]{30, 14, 14, 14, 14, 14})).useAllAvailableWidth();
+        for (String h : new String[]{"Class", "Roll at start", "Joined", "Left", "Roll at end", "Change"})
+            s.addHeaderCell(p.th(h, h.equals("Class") ? TextAlignment.LEFT : TextAlignment.CENTER));
+        int tj = 0, tl = 0;
+        for (Map<String, Object> r : rows) {
+            int j = (int) r.get("joined"), l = (int) r.get("left");
+            tj += j; tl += l;
+            s.addCell(p.td(str(r.get("name")), TextAlignment.LEFT));
+            s.addCell(p.td(String.valueOf(r.get("start")), TextAlignment.CENTER));
+            s.addCell(p.td(dash(j), TextAlignment.CENTER));
+            s.addCell(p.td(dash(l), TextAlignment.CENTER));
+            s.addCell(p.td(String.valueOf(r.get("end")), TextAlignment.CENTER));
+            s.addCell(p.td(signed(j - l), TextAlignment.CENTER));
+        }
+        Color tot = new DeviceRgb(240, 238, 246);
+        s.addCell(p.td("Whole school", TextAlignment.LEFT).setFont(p.bold).setBackgroundColor(tot));
+        for (String v : new String[]{String.valueOf(start), String.valueOf(tj), String.valueOf(tl), String.valueOf(now), signed(tj - tl)})
+            s.addCell(p.td(v, TextAlignment.CENTER).setFont(p.bold).setBackgroundColor(tot));
+        p.doc.add(s);
+
+        p.section("Newcomers (" + joined.size() + ")");
+        if (joined.isEmpty()) p.doc.add(none(p, "No learner joined in this period."));
+        else {
+            Table t = new Table(UnitValue.createPointArray(new float[]{22, 50, 160, 70, 70, 155})).useAllAvailableWidth();
+            for (String h : new String[]{"#", "Adm No.", "Name", "Class", "Joined", "Previous school"})
+                t.addHeaderCell(p.th(h, h.equals("#") ? TextAlignment.CENTER : TextAlignment.LEFT));
+            int i = 0;
+            for (Map<String, Object> r : joined) {
+                t.addCell(p.td(String.valueOf(++i), TextAlignment.CENTER).setFontColor(MUTED));
+                t.addCell(p.td(str(r.get("admissionNumber")), TextAlignment.LEFT));
+                t.addCell(p.td(str(r.get("fullName")), TextAlignment.LEFT));
+                t.addCell(p.td(str(r.get("className")), TextAlignment.LEFT));
+                t.addCell(p.td(date(r.get("date")), TextAlignment.LEFT));
+                t.addCell(p.td(r.get("previousSchool") == null ? "—" : str(r.get("previousSchool")), TextAlignment.LEFT));
+            }
+            p.doc.add(t);
+        }
+
+        p.section("Transfers out / left (" + left.size() + ")");
+        if (left.isEmpty()) p.doc.add(none(p, "No learner left in this period."));
+        else {
+            Table t = new Table(UnitValue.createPointArray(new float[]{22, 50, 225, 115, 115})).useAllAvailableWidth();
+            for (String h : new String[]{"#", "Adm No.", "Name", "Class", "Left"})
+                t.addHeaderCell(p.th(h, h.equals("#") ? TextAlignment.CENTER : TextAlignment.LEFT));
+            int i = 0;
+            for (Map<String, Object> r : left) {
+                t.addCell(p.td(String.valueOf(++i), TextAlignment.CENTER).setFontColor(MUTED));
+                t.addCell(p.td(str(r.get("admissionNumber")), TextAlignment.LEFT));
+                t.addCell(p.td(str(r.get("fullName")), TextAlignment.LEFT));
+                t.addCell(p.td(str(r.get("className")), TextAlignment.LEFT));
+                t.addCell(p.td(date(r.get("date")), TextAlignment.LEFT));
+            }
+            p.doc.add(t);
+        }
+        p.signatures("Prepared by (School office)");
+        return p.finish();
+    }
+
+    // ── helpers ──
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> learners(Map<String, Object> c) {
+        return (List<Map<String, Object>>) c.get("learners");
+    }
+
+    private static String shortName(Map<String, Object> c) {
+        return str(c.get("name")).replace(" (JSS)", "");
+    }
+
+    private static String teacher(Map<String, Object> c) {
+        Object t = c.get("classTeacher");
+        return t == null ? "Tr. ________________" : "Tr. " + t;
+    }
+
+    private static String fullName(Map<String, Object> l) {
+        return (str(l.get("first_name")) + " " + str(l.get("last_name"))).trim();
+    }
+
+    private static String sexLetter(Map<String, Object> l) {
+        String g = str(l.get("gender")).trim().toUpperCase(Locale.ROOT);
+        return g.isEmpty() ? "" : g.substring(0, 1);
+    }
+
+    private static long admNo(String s) {
+        try { return Long.parseLong(s.trim()); } catch (Exception e) { return Long.MAX_VALUE; }
+    }
+
+    private static Paragraph none(Pdf p, String text) {
+        return new Paragraph(text).setFont(p.italic).setFontColor(MUTED).setMargin(0).setMarginTop(2);
+    }
+
+    private static String dash(int n) { return n == 0 ? "–" : String.valueOf(n); }
+    private static String signed(int n) { return n == 0 ? "–" : (n > 0 ? "+" + n : "-" + (-n)); }
+    private static String str(Object o) { return o == null ? "" : o.toString(); }
+
+    private static String date(Object o) {
+        if (o instanceof LocalDate d) return d.format(DAY);
+        return o == null ? "—" : o.toString();
+    }
+}
