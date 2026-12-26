@@ -4,9 +4,10 @@ import toast from 'react-hot-toast';
 import { usePageStyles } from '../../styles/pageStyles';
 import { useAuth } from '../../context/AuthContext';
 import { getStudentProfile, getLatestMarks, updateStudent, markStudentLeft, reactivateStudent, getLearnerExams, getLearnerExamMarks } from '../../api/client';
-import { canWriteRecords } from '../../utils/roles';
+import { canWriteRecords, isSecretary, isSuperAdmin } from '../../utils/roles';
 import GuardiansSection from '../../components/records/GuardiansSection';
 import TransferLetterDialog from '../../components/records/TransferLetterDialog';
+import FeeBook from '../../components/records/FeeBook';
 import { classLabel, ageOf, fmtDate, initials, StatusPill } from './recordsUi';
 
 const OUTCOME = { IN_PROGRESS: 'Current', PROMOTED: 'Promoted', REPEATED: 'Repeated', GRADUATED: 'Graduated', LEFT: 'Left' };
@@ -43,6 +44,7 @@ export default function LearnerFilePage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const canWrite = canWriteRecords(user);
+  const seesFees = isSecretary(user) || isSuperAdmin(user);
 
   const [profile, setProfile] = useState(null);
   const [marks, setMarks] = useState(null);
@@ -184,7 +186,7 @@ export default function LearnerFilePage() {
         {tabBtn('history', 'Class history')}
         {tabBtn('marks', 'Marks')}
         {tabBtn('documents', 'Documents · soon', true)}
-        {tabBtn('fees', 'Fees · soon', true)}
+        {seesFees && tabBtn('fees', 'Fees')}
         {canWrite && st.status !== 'ACTIVE' && (
           <button onClick={() => setLetterOpen(true)} style={{ marginLeft: 'auto', border: 0, background: 'transparent', font: 'inherit', fontWeight: 600,
                    cursor: 'pointer', color: t.accent, padding: '10px 6px' }}>📄 Transfer letter</button>
@@ -266,6 +268,10 @@ export default function LearnerFilePage() {
             </div>
           ))}
         </div>
+      )}
+
+      {tab === 'fees' && seesFees && (
+        <div style={{ ...card, maxWidth: 900 }}><FeeBook studentId={st.studentId} s={s} t={t} /></div>
       )}
 
       {tab === 'marks' && (

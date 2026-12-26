@@ -31,11 +31,14 @@ import AdmitPage            from './pages/records/AdmitPage';
 import LearnerFilePage      from './pages/records/LearnerFilePage';
 import MissingListPage      from './pages/records/MissingListPage';
 import RegistersPage        from './pages/records/RegistersPage';
+import FeesPage             from './pages/records/fees/FeesPage';
+import ClassFeesPage        from './pages/records/fees/ClassFeesPage';
 
 const ADMIN_ROLES   = ['ADMIN', 'HEADTEACHER', 'SUPERADMIN'];   // superadmin can do everything an admin can
 const TEACHER_ROLES = ['TEACHER', 'HEADTEACHER'];                // the headteacher still teaches
 const SUPER_ROLES   = ['SUPERADMIN'];
 const RECORDS_ROLES = ['SECRETARY', 'ADMIN', 'HEADTEACHER', 'SUPERADMIN']; // the headteacher sees records read-only
+const FEES_ROLES    = ['SECRETARY', 'SUPERADMIN'];
 const ANY_ROLE      = ['TEACHER', 'HEADTEACHER', 'ADMIN', 'SUPERADMIN', 'SECRETARY'];
 
 /**
@@ -88,6 +91,8 @@ function AppRoutes() {
       <Route path="/records/lists"          element={<PrivateRoute roles={RECORDS_ROLES}><RegistersPage /></PrivateRoute>} />
       <Route path="/records/learner/:id"    element={<PrivateRoute roles={RECORDS_ROLES}><LearnerFilePage /></PrivateRoute>} />
       <Route path="/records/missing/:key"   element={<PrivateRoute roles={RECORDS_ROLES}><MissingListPage /></PrivateRoute>} />
+      <Route path="/records/fees"           element={<PrivateRoute roles={FEES_ROLES}><FeesPage /></PrivateRoute>} />
+      <Route path="/records/fees/:year/:term/class/:classId" element={<PrivateRoute roles={FEES_ROLES}><ClassFeesPage /></PrivateRoute>} />
       <Route path="/records/reports"        element={<PrivateRoute roles={RECORDS_ROLES}><ReportsPage /></PrivateRoute>} />
 
       {/* ── Teacher (no Reports page — downloads are admin-only) ── */}

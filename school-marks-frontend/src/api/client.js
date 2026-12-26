@@ -135,3 +135,11 @@ export const setClassTeacher     = (classId, term, teacherId) => api.put(`/super
 export const getHeadteacher      = ()             => api.get('/superadmin/headteacher');
 export const setHeadteacher      = (fromTerm, teacherId) => api.put('/superadmin/headteacher', { fromTerm, teacherId });
 export const getTeachersWithStatus = ()           => api.get('/admin/teachers/with-status');
+
+// ── Fees (black book): secretary + superadmin ──
+export const getFeeTerm        = (year, term)            => api.get(`/fees/terms/${year}/${term}`);
+export const getFeeLearners    = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/learners`, { params: classId ? { classId } : {} });
+export const getFeeBook        = (studentId)             => api.get(`/fees/students/${studentId}`);
+export const getFeeReceipts    = (studentId, year, term) => api.get(`/fees/students/${studentId}/receipts`, { params: { year, term } });
+export const addFeeReceipt     = (data)                  => api.post('/fees/receipts', data);
+export const deleteFeeReceipt  = (id)                    => api.delete(`/fees/receipts/${id}`);
