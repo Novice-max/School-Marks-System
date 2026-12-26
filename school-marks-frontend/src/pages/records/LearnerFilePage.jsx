@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom'
 import toast from 'react-hot-toast';
 import { usePageStyles } from '../../styles/pageStyles';
 import { useAuth } from '../../context/AuthContext';
-import { getStudentProfile, getLatestMarks, updateStudent, markStudentLeft, reactivateStudent } from '../../api/client';
+import { getStudentProfile, getLatestMarks, updateStudent, markStudentLeft, reactivateStudent, getLearnerExams, getLearnerExamMarks } from '../../api/client';
 import { canWriteRecords } from '../../utils/roles';
 import GuardiansSection from '../../components/records/GuardiansSection';
 import { classLabel, ageOf, fmtDate, initials, StatusPill } from './recordsUi';
@@ -47,6 +47,9 @@ export default function LearnerFilePage() {
   const [edit, setEdit] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [exams, setExams] = useState(null);        // exams this learner has marks in
+  const [examId, setExamId] = useState('');
+  const [examMarks, setExamMarks] = useState(null);
 
   const load = useCallback(() =>
     getStudentProfile(id).then(r => { setProfile(r.data); setEdit(editFrom(r.data.student)); })
@@ -58,6 +61,18 @@ export default function LearnerFilePage() {
     getLatestMarks(id).then(r => setMarks(r.data)).catch(() => setMarks(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, load]);
+
+  // Marks tab: list the learner's exams once, then load the chosen one
+  useEffect(() => {
+    if (tab !== 'marks' || exams !== null) return;
+    getLearnerExams(id).then(r => { setExams(r.data); if (r.data.length) setExamId(String(r.data[0].examId)); })
+      .catch(() => setExams([]));
+  }, [tab, id, exams]);
+  useEffect(() => {
+    if (!examId) { setExamMarks(null); return; }
+    setExamMarks(null);
+    getLearnerExamMarks(id, examId).then(r => setExamMarks(r.data)).catch(() => toast.error('Could not load the marks'));
+  }, [id, examId]);
 
   if (error) return <div style={s.card}><p style={{ ...s.empty, color: t.danger }}>{error}</p></div>;
   if (!profile) return <p style={s.empty}>Loading…</p>;
@@ -122,7 +137,7 @@ export default function LearnerFilePage() {
       <div style={{ fontSize: 13, color: t.textMuted, marginBottom: 10 }}>
         <Link to="/records" style={{ color: t.accent, textDecoration: 'none' }}>Front desk</Link>
         {' › '}
-        <Link to={`/records/classes?class=${st.classRoom?.classId}`} style={{ color: t.accent, textDecoration: 'none' }}>
+        <Link to={`/records/lists?type=register&class=${st.classRoom?.classId}`} style={{ color: t.accent, textDecoration: 'none' }}>
           {classLabel(st.classRoom)} · {st.classRoom?.academicYear}
         </Link>
         {' › '}<b style={{ color: t.text }}>{st.firstName} {st.lastName}</b>
@@ -237,23 +252,34 @@ export default function LearnerFilePage() {
       )}
 
       {tab === 'marks' && (
-        <div style={{ ...card, maxWidth: 720 }}>
-          <b style={{ fontSize: 15, color: t.text }}>{marks?.examName && marks.examName !== 'No exams' ? marks.examName : 'Latest exam'} · read-only</b>
-          {!marks || !marks.marks?.length ? <p style={s.empty}>No marks yet for this learner's current class.</p> : (
-            <div style={{ ...s.tableWrap, marginTop: 12 }}>
-              <table style={s.table}>
-                <thead><tr>{['Subject', 'Score', 'Grade'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
-                <tbody>
-                  {marks.marks.map((m, i) => (
-                    <tr key={m.subject} style={s.rowBg(i)}><td style={s.td}>{m.subject}</td><td style={s.td}>{m.score}</td><td style={s.td}>{m.grade}</td></tr>
-                  ))}
-                  <tr><td style={{ ...s.td, fontWeight: 700 }}>Average</td><td style={{ ...s.td, fontWeight: 700 }}>{marks.average}</td><td style={{ ...s.td, fontWeight: 700 }}>{marks.grade}</td></tr>
-                </tbody>
-              </table>
-            </div>
-          )}
+        <div style={{ ...card, maxWidth: 760 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <b style={{ fontSize: 15, color: t.text }}>Marks · read-only</b>
+            {exams?.length > 0 && (
+              <select style={{ ...s.input, minWidth: 280 }} value={examId} onChange={e => setExamId(e.target.value)}>
+                {exams.map(e => <option key={e.examId} value={e.examId}>{e.label} · {e.className.replace(' (JSS)', '')}</option>)}
+              </select>
+            )}
+          </div>
+          {exams === null ? <p style={s.empty}>Loading…</p>
+            : exams.length === 0 ? <p style={s.empty}>No marks recorded for this learner yet.</p>
+            : !examMarks ? <p style={s.empty}>Loading…</p>
+            : (
+              <div style={{ ...s.tableWrap, marginTop: 14 }}>
+                <table style={s.table}>
+                  <thead><tr>{['Subject', 'Score', 'Grade'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+                  <tbody>
+                    {examMarks.marks.map((m, i) => (
+                      <tr key={m.subject} style={s.rowBg(i)}><td style={s.td}>{m.subject}</td><td style={s.td}>{m.score}</td><td style={s.td}>{m.grade}</td></tr>
+                    ))}
+                    <tr><td style={{ ...s.td, fontWeight: 700 }}>Average ({examMarks.marks.length} subjects)</td>
+                      <td style={{ ...s.td, fontWeight: 700 }}>{examMarks.average}</td><td style={{ ...s.td, fontWeight: 700 }}>{examMarks.grade}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
           <div style={{ fontSize: 12, color: t.textFaint, marginTop: 10 }}>
-            Full report cards and marklists: <button onClick={() => navigate('/records/reports')} style={{ border: 0, background: 'none', color: t.accent, cursor: 'pointer', font: 'inherit', padding: 0 }}>Report cards & marklists →</button>
+            Marks are entered by teachers. Full report cards and marklists: <button onClick={() => navigate('/records/reports')} style={{ border: 0, background: 'none', color: t.accent, cursor: 'pointer', font: 'inherit', padding: 0 }}>Report cards & marklists →</button>
           </div>
         </div>
       )}

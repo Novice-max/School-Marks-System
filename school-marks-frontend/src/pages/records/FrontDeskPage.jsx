@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { usePageStyles } from '../../styles/pageStyles';
 import { useAuth } from '../../context/AuthContext';
-import { getOfficeSummary, getMyActivity } from '../../api/client';
+import { getOfficeSummary, getMyActivity, findLearners } from '../../api/client';
+import { LearnerList } from './recordsUi';
 import { canWriteRecords } from '../../utils/roles';
 
 const GAP_ICON = { guardian: '👪', 'birth-cert': '🪪', dob: '🎂', kemis: '🔢', assessment: '📝' };
@@ -30,6 +31,17 @@ export default function FrontDeskPage() {
   const [sum, setSum] = useState(null);
   const [activity, setActivity] = useState([]);
   const [q, setQ] = useState('');
+  const [results, setResults] = useState(null);   // null = no search yet
+
+  // Live search: name, admission number or a parent's phone (any format)
+  useEffect(() => {
+    const query = q.trim();
+    if (query.length < 2) { setResults(null); return; }
+    const timer = setTimeout(() => {
+      findLearners(query).then(r => setResults(r.data)).catch(() => setResults([]));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q]);
 
   useEffect(() => {
     getOfficeSummary().then(r => setSum(r.data)).catch(() => toast.error('Could not load the front desk'));
@@ -67,20 +79,32 @@ export default function FrontDeskPage() {
       </div>
 
       {/* Search: name, admission number or a parent's phone */}
-      <form onSubmit={e => { e.preventDefault(); if (q.trim().length >= 2) navigate(`/records/find?q=${encodeURIComponent(q.trim())}`); }}
+      <form onSubmit={e => { e.preventDefault(); if (results?.length === 1) navigate(`/records/learner/${results[0].studentId}`); }}
         style={{ display: 'flex', alignItems: 'center', gap: 12, background: t.surface, border: `2px solid ${t.accent}`,
                  borderRadius: 16, padding: '6px 8px 6px 18px', marginBottom: 18 }}>
         <span style={{ fontSize: 18 }}>🔎</span>
         <input value={q} onChange={e => setQ(e.target.value)} autoFocus
           placeholder="Type a learner's name, admission number or a parent's phone…"
           style={{ flex: 1, border: 0, outline: 'none', background: 'transparent', color: t.text, fontSize: 16, padding: '10px 0' }} />
-        <button type="submit" style={{ ...s.btn, borderRadius: 12 }}>Find</button>
+        {q && <button type="button" onClick={() => setQ('')} style={{ ...s.btnCancel, borderRadius: 12 }}>Clear</button>}
       </form>
+
+      {results !== null && (
+        <div style={{ ...card, marginBottom: 18 }}>
+          {results.length === 0
+            ? <p style={{ ...s.empty, padding: 12 }}>No learner found for “{q.trim()}”.</p>
+            : <>
+                <div style={{ fontSize: 13, color: t.textMuted, marginBottom: 10 }}>{results.length} found · click to open the learner's file</div>
+                <LearnerList students={results} s={s} t={t} onOpen={id => navigate(`/records/learner/${id}`)}
+                  extra={results.some(r => r.matchedGuardian) ? { title: 'Matched parent', render: r => r.matchedGuardian || '' } : null} />
+              </>}
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 14, marginBottom: 16 }}>
         {action('➕', 'Admit a learner', sum ? `Next number: ${sum.nextAdmissionNumber}` : 'New admission', t.accentSubtle, '/records/admit', canWrite)}
         {action('📄', 'Print reports', 'Report cards, marklists', t.infoBg, '/records/reports')}
-        {action('📋', 'Class lists', 'Every learner, by class', t.warningBg, '/records/classes')}
+        {action('🗒️', 'Registers & lists', 'Registers, admission numbers, transfers', t.warningBg, '/records/lists')}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, marginBottom: 16 }}>
@@ -116,7 +140,7 @@ export default function FrontDeskPage() {
           <b style={{ fontSize: 15, color: t.text }}>Learners by class</b>
           <div style={{ marginTop: 8 }}>
             {(sum?.byClass || []).map(c => (
-              <button key={c.classId} onClick={() => navigate(`/records/classes?class=${c.classId}`)}
+              <button key={c.classId} onClick={() => navigate(`/records/lists?type=register&class=${c.classId}`)}
                 style={{ display: 'grid', gridTemplateColumns: '130px 1fr 34px', gap: 10, alignItems: 'center', width: '100%',
                          padding: '5px 0', border: 0, background: 'transparent', font: 'inherit', color: t.text, cursor: 'pointer', textAlign: 'left' }}>
                 <span style={{ fontSize: 13 }}>{c.name.replace(' (JSS)', '')}</span>
