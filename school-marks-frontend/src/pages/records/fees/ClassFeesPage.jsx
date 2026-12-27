@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { usePageStyles } from '../../../styles/pageStyles';
-import { getFeeLearners, getFeeReceipts, addFeeReceipt, deleteFeeReceipt, getBlackBookPdf } from '../../../api/client';
+import { getFeeLearners, getFeeReceipts, addFeeReceipt, updateFeeReceipt, deleteFeeReceipt, getBlackBookPdf } from '../../../api/client';
 import { ksh, bal, METHODS, METHOD_NAME, MatchChip } from './feesUi';
 
 const emptyForm = (keep = {}) => ({ receiptNo: '', amount: '', reference: '', date: keep.date || '', method: keep.method || 'MPESA_PAYBILL' });
@@ -23,6 +23,16 @@ export default function ClassFeesPage() {
   const [cancelMode, setCancelMode] = useState(false);
   const [cancelForm, setCancelForm] = useState({ receiptNo: '', cancelReason: 'Spoilt' });
   const noRef = useRef(null);
+  const [edit, setEdit] = useState(null);       // receipt being corrected: { receiptId, receiptNo, date, amount, method, reference, term }
+
+  const saveEdit = async () => {
+    try {
+      await updateFeeReceipt(edit.receiptId, { ...edit, studentId: open, academicYear: year, term: Number(edit.term) });
+      toast.success(`Receipt ${edit.receiptNo} corrected`);
+      setEdit(null);
+      await Promise.all([loadReceipts(open), load()]);
+    } catch (err) { toast.error(err.response?.data?.message || 'Could not save'); }
+  };
 
   const load = useCallback(() => getFeeLearners(year, term, classId).then(r => setRows(r.data))
     .catch(e => toast.error(e.response?.data?.message || 'Could not load the class')), [year, term, classId]);
@@ -32,7 +42,7 @@ export default function ClassFeesPage() {
 
   const openLearner = (id) => {
     if (open === id) { setOpen(null); return; }
-    setOpen(id); setReceipts([]); setCancelMode(false);
+    setOpen(id); setReceipts([]); setCancelMode(false); setEdit(null);
     setForm(f => emptyForm(f));
     loadReceipts(id);
     setTimeout(() => noRef.current?.focus(), 50);
@@ -139,13 +149,37 @@ export default function ClassFeesPage() {
                       <td colSpan={8} style={{ padding: 16, background: t.accentSubtle, borderBottom: `1px solid ${t.border}` }}>
                         {receipts.length > 0 && (
                           <table style={{ ...s.table, fontSize: 13, marginBottom: 12, background: t.surface, borderRadius: 8 }}>
-                            <tbody>{receipts.map(x => (
+                            <tbody>{receipts.map(x => edit?.receiptId === x.receiptId ? (
+                              <tr key={x.receiptId}>
+                                <td style={{ ...s.td, padding: '6px 8px' }}><input style={{ ...inp, width: 100 }} value={edit.receiptNo} onChange={e => setEdit({ ...edit, receiptNo: e.target.value })} /></td>
+                                <td style={{ ...s.td, padding: '6px 8px' }}><input type="date" style={{ ...inp, width: 150 }} value={edit.date} onChange={e => setEdit({ ...edit, date: e.target.value })} /></td>
+                                <td style={{ ...s.td, padding: '6px 8px' }}><input style={{ ...inp, width: 110, textAlign: 'right' }} inputMode="numeric" value={edit.amount} onChange={e => setEdit({ ...edit, amount: e.target.value })} /></td>
+                                <td style={{ ...s.td, padding: '6px 8px' }}>
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                    <select style={{ ...inp, width: 140 }} value={edit.method || ''} onChange={e => setEdit({ ...edit, method: e.target.value || null })}>
+                                      <option value="">—</option>{METHODS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+                                    </select>
+                                    <input style={{ ...inp, width: 130 }} placeholder="M-Pesa code / cheque" value={edit.reference || ''} onChange={e => setEdit({ ...edit, reference: e.target.value })} />
+                                    <select style={{ ...inp, width: 100 }} title="Term ticked on the receipt" value={edit.term} onChange={e => setEdit({ ...edit, term: e.target.value })}>
+                                      {[1, 2, 3].map(n => <option key={n} value={n}>Term {n}</option>)}
+                                    </select>
+                                  </div>
+                                </td>
+                                <td style={{ ...s.td, padding: '6px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                  <button onClick={saveEdit} style={{ ...s.btn, padding: '5px 12px', fontSize: 12 }}>Save</button>{' '}
+                                  <button onClick={() => setEdit(null)} style={{ ...s.btnCancel, padding: '5px 10px', fontSize: 12, color: t.text }}>Cancel</button>
+                                </td>
+                              </tr>
+                            ) : (
                               <tr key={x.receiptId}>
                                 <td style={{ ...s.td, padding: '6px 10px', fontWeight: 700 }}>No. {x.receiptNo}</td>
                                 <td style={{ ...s.td, padding: '6px 10px' }}>{x.date}</td>
                                 <td style={{ ...s.td, padding: '6px 10px', textAlign: 'right' }}>{ksh(x.amount)}</td>
                                 <td style={{ ...s.td, padding: '6px 10px', color: t.textMuted }}>{METHOD_NAME[x.method] || '—'}{x.reference ? ` · ${x.reference}` : ''}</td>
-                                <td style={{ ...s.td, padding: '6px 10px', textAlign: 'right' }}>
+                                <td style={{ ...s.td, padding: '6px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                  <button onClick={() => setEdit({ receiptId: x.receiptId, receiptNo: x.receiptNo, date: x.date, amount: String(x.amount),
+                                                                   method: x.method, reference: x.reference || '', term: String(term) })}
+                                          style={{ ...s.btnCancel, padding: '3px 10px', fontSize: 12, color: t.text }}>Edit</button>{' '}
                                   <button onClick={() => remove(x)} style={{ ...s.removeBtn, padding: '3px 10px', fontSize: 12 }}>Delete</button>
                                 </td>
                               </tr>))}

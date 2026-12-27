@@ -416,6 +416,14 @@ class RecordsIntegrationTest {
         assertEquals(1, feeService.yearBook("2026", cls).size());
         assertEquals(3, feeService.yearBook("2026", cls).get(0).get("terms") instanceof List<?> l ? l.size() : -1);   // Term 3 carries the 1,000 owed
 
+        // A typing mistake can be corrected (number, date, amount, term) but not onto a number already used
+        long fix = body(call(get("/api/fees/students/" + g + "/receipts").param("year", "2026").param("term", "1"), secretary)).get(0).get("receiptId").asLong();
+        String upd = "{\"receiptNo\":\"%s\",\"date\":\"2026-01-11\",\"amount\":\"8000\",\"studentId\":" + g + ",\"academicYear\":\"2026\",\"term\":1,\"method\":\"CASH\"}";
+        call(put("/api/fees/receipts/" + fix).content(upd.formatted("6915")), secretary).andExpect(status().isBadRequest());
+        call(put("/api/fees/receipts/" + fix).content(upd.formatted("6913")), secretary).andExpect(status().isOk());
+        assertEquals("CASH", jdbc.queryForObject("SELECT method FROM fee_receipts WHERE receipt_id = ?", String.class, fix));
+        assertEquals(java.time.LocalDate.of(2026, 1, 11), jdbc.queryForObject("SELECT receipt_date FROM fee_receipts WHERE receipt_id = ?", java.time.LocalDate.class, fix));
+
         // Closed term: nothing can change
         long rid = body(call(get("/api/fees/students/" + g + "/receipts").param("year", "2026").param("term", "1"), secretary)).get(0).get("receiptId").asLong();
         jdbc.update("INSERT INTO fee_terms_closed (academic_year, term, closed_by, closed_at) VALUES ('2026', 1, 'test', now())");

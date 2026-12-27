@@ -431,8 +431,11 @@ public class FeeService {
     public FeeReceipt updateReceipt(Long receiptId, Map<String, Object> b) {
         FeeReceipt r = receiptRepository.findById(receiptId).orElseThrow(() -> new NoSuchElementException("Receipt not found"));
         requireOpen(r.getAcademicYear(), r.getTerm());
+        String before = describe(r);
         fill(r, b, false);
-        return receiptRepository.save(r);
+        FeeReceipt saved = receiptRepository.save(r);
+        logChange(saved.getStudentId(), "Receipt corrected: " + before + " → " + describe(saved));
+        return saved;
     }
 
     @Transactional
@@ -440,6 +443,7 @@ public class FeeService {
         FeeReceipt r = receiptRepository.findById(receiptId).orElseThrow(() -> new NoSuchElementException("Receipt not found"));
         requireOpen(r.getAcademicYear(), r.getTerm());
         receiptRepository.delete(r);
+        logChange(r.getStudentId(), "Receipt deleted: " + describe(r));
     }
 
     private void fill(FeeReceipt r, Map<String, Object> b, boolean isNew) {
@@ -523,6 +527,11 @@ public class FeeService {
         m.put("gaps", gaps);
         m.put("cancelled", cancelled);
         return m;
+    }
+
+    private static String describe(FeeReceipt r) {
+        return "No. " + r.getReceiptNo() + ", " + r.getReceiptDate() + ", " + String.format("%,d", r.getAmount())
+                + ", T" + r.getTerm() + " " + r.getAcademicYear() + (r.getMethod() == null ? "" : ", " + r.getMethod());
     }
 
     private void requireOpen(String year, int term) {
