@@ -31,6 +31,7 @@ public class FeeService {
     private final FeeReceiptRepository receiptRepository;
     private final FeeTermStatusRepository termStatusRepository;
     private final StudentRepository studentRepository;
+    private final AuditService audit;
 
     /** Order key for (year, term), e.g. 2026·1 → 20261 */
     private static int key(String year, int term) { return Integer.parseInt(year) * 10 + term; }
@@ -138,6 +139,168 @@ public class FeeService {
 
 
     private static void add(Map<String, Object> m, String k, long v) { m.put(k, (long) m.get(k) + v); }
+
+    // ════════════════════════ invoices ════════════════════════
+
+    /** Items in the order the school's invoice Excel shows them */
+    public static final List<String> ITEMS = List.of("REGISTRATION", "TUITION", "TRANSPORT", "LUNCH",
+            "SATURDAY_CLASSES", "PROJECT_TRIP", "UNIFORM", "OTHER");
+
+    /** School years the fee books can be opened for (2026 is the first). */
+    @Transactional(readOnly = true)
+    public List<String> years() {
+        return jdbc.queryForList("SELECT DISTINCT academic_year FROM classes WHERE academic_year >= '2026' ORDER BY academic_year", String.class);
+    }
+
+    /** Classes of a school year, in grade order: id and name. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> classesOf(String year) {
+        return jdbc.query("SELECT class_id, grade_level FROM classes WHERE academic_year = ? ORDER BY grade_level, class_id", (rs, i) -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("classId", rs.getLong(1));
+            m.put("gradeLevel", rs.getInt(2));
+            m.put("name", className(rs.getInt(2)));
+            return m;
+        }, year);
+    }
+
+    /** The invoice grid for one class and term: each learner's items plus BBF, invoiced, paid, balance. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> invoiceRows(String year, int term, Long classId) {
+        List<Map<String, Object>> rows = termRows(year, term, classId);
+        Map<Long, Map<String, Long>> items = new HashMap<>();
+        jdbc.query("SELECT student_id, item, amount FROM fee_charges WHERE academic_year = ? AND term = ?", rs -> {
+            items.computeIfAbsent(rs.getLong(1), k -> new LinkedHashMap<>()).put(rs.getString(2), rs.getLong(3));
+        }, year, term);
+        Map<Long, Boolean> sponsored = new HashMap<>();
+        jdbc.query("SELECT student_id, COALESCE(sponsored, false) FROM students", rs -> { sponsored.put(rs.getLong(1), rs.getBoolean(2)); });
+        for (Map<String, Object> r : rows) {
+            long id = (long) r.get("studentId");
+            r.put("items", items.getOrDefault(id, Map.of()));
+            r.put("sponsored", sponsored.getOrDefault(id, false));
+            r.put("invoiced", (long) r.get("bd") + (long) r.get("charged"));
+        }
+        return rows;
+    }
+
+    /** Sets one item of one learner's invoice; 0 or blank removes it. */
+    @Transactional
+    public Map<String, Object> setCharge(Map<String, Object> b) {
+        Long sid = b.get("studentId") == null ? null : Long.valueOf(b.get("studentId").toString());
+        if (sid == null || !studentRepository.existsById(sid)) throw new IllegalArgumentException("Choose the learner");
+        String year = str(b.get("academicYear"));
+        if (year == null || !year.matches("\\d{4}")) throw new IllegalArgumentException("School year must look like 2026");
+        int term = intOf(b.get("term"), "Term must be 1, 2 or 3");
+        if (term < 1 || term > 3) throw new IllegalArgumentException("Term must be 1, 2 or 3");
+        String item = str(b.get("item"));
+        if (item == null || !ITEMS.contains(item)) throw new IllegalArgumentException("Unknown fee item");
+        requireOpen(year, term);
+        long amount;
+        String a = str(b.get("amount"));
+        try { amount = a == null ? 0 : Math.round(Double.parseDouble(a.replace(",", ""))); }
+        catch (Exception e) { throw new IllegalArgumentException("Enter the amount in shillings"); }
+        if (amount < 0) throw new IllegalArgumentException("The amount can't be negative");
+        if (amount > 1_000_000) throw new IllegalArgumentException("Check the amount — over 1,000,000");
+        Long before = jdbc.query("SELECT amount FROM fee_charges WHERE student_id = ? AND academic_year = ? AND term = ? AND item = ?",
+                rs -> rs.next() ? rs.getLong(1) : null, sid, year, term, item);
+        if (amount == 0) {
+            jdbc.update("DELETE FROM fee_charges WHERE student_id = ? AND academic_year = ? AND term = ? AND item = ?", sid, year, term, item);
+        } else {
+            jdbc.update("""
+                    INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, now())
+                    ON CONFLICT (student_id, academic_year, term, item) DO UPDATE SET amount = EXCLUDED.amount, source = EXCLUDED.source""",
+                    sid, year, term, item, amount, "Typed by " + currentUser());
+        }
+        logChange(sid, "Invoice T" + term + " " + year + " " + item + ": " + (before == null ? 0 : before) + " → " + amount);
+        return Map.of("studentId", sid, "item", item, "amount", amount);
+    }
+
+    /**
+     * Starts a term's invoice from the term before: each learner of the class who has nothing
+     * invoiced yet gets last term's items again (one-off items, registration and uniform, are not copied).
+     */
+    @Transactional
+    public int copyPrevious(String year, int term, Long classId) {
+        requireOpen(year, term);
+        String py = term == 1 ? String.valueOf(Integer.parseInt(year) - 1) : year;
+        int pt = term == 1 ? 3 : term - 1;
+        int n = jdbc.update("""
+                INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at)
+                SELECT p.student_id, ?, ?, p.item, p.amount, ?, now()
+                FROM fee_charges p
+                JOIN student_enrollments e ON e.student_id = p.student_id AND e.academic_year = ? AND e.class_id = ?
+                JOIN students s ON s.student_id = p.student_id
+                WHERE p.academic_year = ? AND p.term = ? AND p.item NOT IN ('REGISTRATION', 'UNIFORM')
+                  AND NOT COALESCE(s.sponsored, false) AND s.status = 'ACTIVE'
+                  AND NOT EXISTS (SELECT 1 FROM fee_charges c WHERE c.student_id = p.student_id AND c.academic_year = ? AND c.term = ?)
+                """, year, term, "Copied from T" + pt + " " + py, year, classId, py, pt, year, term);
+        logChange(null, "Invoice T" + term + " " + year + ": copied " + n + " items from T" + pt + " " + py + " for class " + classId);
+        return n;
+    }
+
+    /** Gives every active, non-sponsored learner of the class the same amount for one item. */
+    @Transactional
+    public int setItemForClass(String year, int term, Long classId, String item, long amount) {
+        requireOpen(year, term);
+        if (!ITEMS.contains(item)) throw new IllegalArgumentException("Unknown fee item");
+        if (amount <= 0 || amount > 1_000_000) throw new IllegalArgumentException("Enter an amount between 1 and 1,000,000");
+        int n = jdbc.update("""
+                INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at)
+                SELECT e.student_id, ?, ?, ?, ?, ?, now()
+                FROM student_enrollments e JOIN students s ON s.student_id = e.student_id
+                WHERE e.academic_year = ? AND e.class_id = ? AND s.status = 'ACTIVE' AND NOT COALESCE(s.sponsored, false)
+                ON CONFLICT (student_id, academic_year, term, item) DO UPDATE SET amount = EXCLUDED.amount, source = EXCLUDED.source
+                """, year, term, item, amount, "Whole class, by " + currentUser(), year, classId);
+        logChange(null, "Invoice T" + term + " " + year + ": " + item + " = " + amount + " for " + n + " learners of class " + classId);
+        return n;
+    }
+
+    @Transactional
+    public void setSponsored(Long studentId, boolean on) {
+        if (jdbc.update("UPDATE students SET sponsored = ? WHERE student_id = ?", on, studentId) == 0)
+            throw new NoSuchElementException("Learner not found");
+        logChange(studentId, on ? "Marked as sponsored" : "Sponsored tag removed");
+    }
+
+    public boolean isClosed(String year, int term) { return termStatusRepository.existsByAcademicYearAndTerm(year, term); }
+
+    void logImport(String year, int term, int learners, long total) {
+        logChange(null, "Invoice T" + term + " " + year + " imported from Excel: " + learners + " learners, " + String.format("%,d", total) + " charged");
+    }
+
+    private void logChange(Long studentId, String text) {
+        try { audit.record(AuditService.STUDENTS, "UPDATE", "fee_charges", studentId, text); }
+        catch (Exception ignored) { /* the change itself matters more than its log line */ }
+    }
+
+    /**
+     * Whole-year black book for one class: each learner's three terms (BBF, items, receipts, c/d),
+     * learners with nothing in the year left out.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> yearBook(String year, Long classId) {
+        Map<Long, Map<String, Object>> byLearner = new LinkedHashMap<>();
+        for (int term = 1; term <= 3; term++) {
+            for (Map<String, Object> a : classBook(year, term, classId)) {
+                Map<String, Object> l = byLearner.computeIfAbsent((Long) a.get("studentId"), k -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("studentId", a.get("studentId"));
+                    m.put("fullName", a.get("fullName"));
+                    m.put("admissionNumber", a.get("admissionNumber"));
+                    m.put("status", a.get("status"));
+                    m.put("terms", new ArrayList<Map<String, Object>>());
+                    return m;
+                });
+                a.put("term", term);
+                @SuppressWarnings("unchecked") var terms = (List<Map<String, Object>>) l.get("terms");
+                terms.add(a);
+            }
+        }
+        List<Map<String, Object>> out = new ArrayList<>(byLearner.values());
+        out.sort(Comparator.comparing(m -> m.get("fullName").toString()));
+        return out;
+    }
 
     /** Month a term's fees are invoiced in (printed as the date of the charges). */
     public static String termMonth(int term) {

@@ -18,19 +18,114 @@ public class FeeController {
     private final com.school.marks.service.OfficePrintService printService;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
-    /** Printed black book for one class and term */
-    @GetMapping("/terms/{year}/{term}/class/{classId}/black-book")
-    public org.springframework.http.ResponseEntity<byte[]> blackBook(@PathVariable String year, @PathVariable int term,
-                                                                     @PathVariable Long classId) throws Exception {
-        check(year, term);
+    private final com.school.marks.service.FeeExcelService excel;
+
+    private static org.springframework.http.ResponseEntity<byte[]> file(byte[] b, String name, String type) {
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Content-Disposition", (type.contains("pdf") ? "inline" : "attachment") + "; filename=\"" + name + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType(type)).body(b);
+    }
+
+    private String className(Long classId, String year) {
         Integer grade = jdbc.query("SELECT grade_level FROM classes WHERE class_id = ? AND academic_year = ?",
                 rs -> rs.next() ? rs.getInt(1) : null, classId, year);
         if (grade == null) throw new IllegalArgumentException("No such class in " + year);
-        String name = switch (grade) { case -2 -> "Playgroup"; case -1 -> "PP1"; case 0 -> "PP2"; default -> "Grade " + grade; };
-        byte[] pdf = printService.blackBook(year, term, name, FeeService.termMonth(term), fees.classBook(year, term, classId));
-        return org.springframework.http.ResponseEntity.ok()
-                .header("Content-Disposition", "inline; filename=\"Black book " + name + " Term " + term + " " + year + ".pdf\"")
-                .contentType(org.springframework.http.MediaType.APPLICATION_PDF).body(pdf);
+        return switch (grade) { case -2 -> "Playgroup"; case -1 -> "PP1"; case 0 -> "PP2"; default -> "Grade " + grade; };
+    }
+
+    // ── years and classes ──
+
+    @GetMapping("/years")
+    public List<String> years() { return fees.years(); }
+
+    @GetMapping("/years/{year}/classes")
+    public List<Map<String, Object>> classes(@PathVariable String year) {
+        check(year, 1);
+        return fees.classesOf(year);
+    }
+
+    /** Whole-year black book for one class (Terms 1–3) */
+    @GetMapping("/years/{year}/class/{classId}/black-book")
+    public org.springframework.http.ResponseEntity<byte[]> blackBook(@PathVariable String year, @PathVariable Long classId) throws Exception {
+        check(year, 1);
+        String name = className(classId, year);
+        return file(printService.yearBlackBook(year, name, fees.yearBook(year, classId)),
+                "Black book " + name + " " + year + ".pdf", "application/pdf");
+    }
+
+    // ── invoices ──
+
+    @GetMapping("/terms/{year}/{term}/class/{classId}/invoice")
+    public List<Map<String, Object>> invoice(@PathVariable String year, @PathVariable int term, @PathVariable Long classId) {
+        check(year, term);
+        className(classId, year);
+        return fees.invoiceRows(year, term, classId);
+    }
+
+    @PutMapping("/charges")
+    public Map<String, Object> setCharge(@RequestBody Map<String, Object> body) { return fees.setCharge(body); }
+
+    @PostMapping("/terms/{year}/{term}/class/{classId}/copy-previous")
+    public Map<String, Object> copyPrevious(@PathVariable String year, @PathVariable int term, @PathVariable Long classId) {
+        check(year, term);
+        className(classId, year);
+        return Map.of("items", fees.copyPrevious(year, term, classId));
+    }
+
+    @PostMapping("/terms/{year}/{term}/class/{classId}/set-item")
+    public Map<String, Object> setItem(@PathVariable String year, @PathVariable int term, @PathVariable Long classId,
+                                       @RequestBody Map<String, Object> body) {
+        check(year, term);
+        className(classId, year);
+        long amount;
+        try { amount = Math.round(Double.parseDouble(String.valueOf(body.get("amount")).replace(",", ""))); }
+        catch (Exception e) { throw new IllegalArgumentException("Enter the amount in shillings"); }
+        return Map.of("learners", fees.setItemForClass(year, term, classId, String.valueOf(body.get("item")), amount));
+    }
+
+    @PutMapping("/students/{studentId}/sponsored")
+    public Map<String, Object> sponsored(@PathVariable Long studentId, @RequestBody Map<String, Object> body) {
+        boolean on = Boolean.TRUE.equals(body.get("sponsored"));
+        fees.setSponsored(studentId, on);
+        return Map.of("studentId", studentId, "sponsored", on);
+    }
+
+    /** Invoice & payments, like the manager's Excel: whole school, or one class with classId */
+    @GetMapping("/terms/{year}/{term}/invoice.pdf")
+    public org.springframework.http.ResponseEntity<byte[]> invoicePdf(@PathVariable String year, @PathVariable int term,
+                                                                      @RequestParam(required = false) Long classId) throws Exception {
+        check(year, term);
+        String label = classId == null ? "whole school" : className(classId, year);
+        return file(printService.invoicePdf(com.school.marks.service.FeeExcelService.termTitleOf(term, year), excel.sheets(year, term, classId)),
+                "Invoice Term " + term + " " + year + " " + label + ".pdf", "application/pdf");
+    }
+
+    @GetMapping("/terms/{year}/{term}/invoice.xlsx")
+    public org.springframework.http.ResponseEntity<byte[]> invoiceXlsx(@PathVariable String year, @PathVariable int term) throws Exception {
+        check(year, term);
+        return file(excel.export(year, term), "INVOICE TERM " + term + " " + year + ".xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    }
+
+    /** Import an invoice Excel. apply=false only shows what would happen. */
+    @PostMapping(value = "/terms/{year}/{term}/import", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, Object> importInvoice(@PathVariable String year, @PathVariable int term,
+                                             @RequestParam("file") org.springframework.web.multipart.MultipartFile upload,
+                                             @RequestParam(defaultValue = "false") boolean apply,
+                                             @RequestParam(required = false) String matches) throws Exception {
+        check(year, term);
+        if (upload == null || upload.isEmpty()) throw new IllegalArgumentException("Choose the Excel file");
+        if (upload.getSize() > 5 * 1024 * 1024) throw new IllegalArgumentException("The file is over 5 MB");
+        String n = upload.getOriginalFilename() == null ? "" : upload.getOriginalFilename().toLowerCase();
+        if (!n.endsWith(".xlsx")) throw new IllegalArgumentException("Choose an Excel .xlsx file (Save As → Excel Workbook if it is .xls)");
+        Map<String, Long> chosen = new java.util.HashMap<>();
+        if (matches != null && !matches.isBlank()) {
+            try {
+                com.fasterxml.jackson.databind.JsonNode m = new com.fasterxml.jackson.databind.ObjectMapper().readTree(matches);
+                m.fields().forEachRemaining(e -> chosen.put(e.getKey(), e.getValue().isNull() ? 0L : e.getValue().asLong()));
+            } catch (Exception e) { throw new IllegalArgumentException("The chosen matches could not be read"); }
+        }
+        return excel.importFile(year, term, upload.getBytes(), apply, chosen);
     }
 
     @GetMapping("/terms/{year}/{term}")

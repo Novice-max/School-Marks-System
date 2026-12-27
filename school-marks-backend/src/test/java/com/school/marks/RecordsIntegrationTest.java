@@ -408,11 +408,13 @@ class RecordsIntegrationTest {
 
         // Printed black book for the learner's 2026 class
         Long cls = jdbc.queryForObject("SELECT class_id FROM student_enrollments WHERE student_id = ? AND academic_year = '2026'", Long.class, g);
-        byte[] bb = call(get("/api/fees/terms/2026/1/class/" + cls + "/black-book"), secretary).andExpect(status().isOk())
+        byte[] bb = call(get("/api/fees/years/2026/class/" + cls + "/black-book"), secretary).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
         assertEquals("%PDF", new String(bb, 0, 4));
         assertEquals(1, feeService.classBook("2026", 1, cls).size());
-        call(get("/api/fees/terms/2026/1/class/999999/black-book"), secretary).andExpect(status().isBadRequest());
+        call(get("/api/fees/years/2026/class/999999/black-book"), secretary).andExpect(status().isBadRequest());
+        assertEquals(1, feeService.yearBook("2026", cls).size());
+        assertEquals(3, feeService.yearBook("2026", cls).get(0).get("terms") instanceof List<?> l ? l.size() : -1);   // Term 3 carries the 1,000 owed
 
         // Closed term: nothing can change
         long rid = body(call(get("/api/fees/students/" + g + "/receipts").param("year", "2026").param("term", "1"), secretary)).get(0).get("receiptId").asLong();
@@ -423,6 +425,62 @@ class RecordsIntegrationTest {
         call(get("/api/fees/terms/2026/1"), teacher).andExpect(status().isForbidden());
         call(get("/api/fees/terms/2026/1"), head).andExpect(status().isForbidden());
         call(get("/api/fees/terms/2026/1"), admin).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void invoicesCanBeTypedCopiedPrintedExportedAndImported() throws Exception {
+        Long g4id = g4.getClassId();
+        Long mary = existing.getStudentId();
+        String base = "/api/fees/terms/2027/1/class/" + g4id;
+
+        // Type one item: invoiced follows at once
+        call(put("/api/fees/charges").content("{\"studentId\":" + mary + ",\"academicYear\":\"2027\",\"term\":1,\"item\":\"TUITION\",\"amount\":\"27,000\"}"), secretary).andExpect(status().isOk());
+        call(put("/api/fees/charges").content("{\"studentId\":" + mary + ",\"academicYear\":\"2027\",\"term\":1,\"item\":\"LUNCH\",\"amount\":\"10000\"}"), secretary).andExpect(status().isOk());
+        call(put("/api/fees/charges").content("{\"studentId\":" + mary + ",\"academicYear\":\"2027\",\"term\":1,\"item\":\"BOOKS\",\"amount\":\"1\"}"), secretary).andExpect(status().isBadRequest());
+        JsonNode inv = body(call(get(base + "/invoice"), secretary));
+        JsonNode row = null;
+        for (JsonNode x : inv) if (x.get("studentId").asLong() == mary) row = x;
+        assertEquals(37000, row.get("invoiced").asLong());
+        assertEquals(27000, row.get("items").get("TUITION").asLong());
+
+        // 0 removes an item; whole-class tuition; sponsored learners are left out
+        call(put("/api/fees/charges").content("{\"studentId\":" + mary + ",\"academicYear\":\"2027\",\"term\":1,\"item\":\"LUNCH\",\"amount\":\"0\"}"), secretary).andExpect(status().isOk());
+        call(put("/api/fees/students/" + mary + "/sponsored").content("{\"sponsored\":true}"), secretary).andExpect(status().isOk());
+        assertEquals(0, body(call(post(base + "/set-item").content("{\"item\":\"TUITION\",\"amount\":\"28000\"}"), secretary)).get("learners").asInt());
+        call(put("/api/fees/students/" + mary + "/sponsored").content("{\"sponsored\":false}"), secretary).andExpect(status().isOk());
+        assertEquals(1, body(call(post(base + "/set-item").content("{\"item\":\"TUITION\",\"amount\":\"28000\"}"), secretary)).get("learners").asInt());
+
+        // Term 2 starts from Term 1's items
+        assertEquals(1, body(call(post("/api/fees/terms/2027/2/class/" + g4id + "/copy-previous"), secretary)).get("items").asInt());
+        assertEquals(28000L, jdbc.queryForObject("SELECT amount FROM fee_charges WHERE student_id = ? AND academic_year = '2027' AND term = 2", Long.class, mary));
+
+        // Prints: whole school PDF, one class, and the Excel
+        byte[] pdf = call(get("/api/fees/terms/2027/1/invoice.pdf"), secretary).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        assertEquals("%PDF", new String(pdf, 0, 4));
+        call(get("/api/fees/terms/2027/1/invoice.pdf").param("classId", g4id.toString()), secretary).andExpect(status().isOk());
+        byte[] xlsx = call(get("/api/fees/terms/2027/1/invoice.xlsx"), secretary).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(xlsx))) {
+            var sh = wb.getSheet("GRADE 4");
+            assertNotNull(sh);
+            assertEquals("1ST TERM  2027", sh.getRow(0).getCell(3).getStringCellValue());
+            assertTrue(sh.getRow(2).getCell(2).getStringCellValue().contains("MARY"));
+            assertEquals("SUM(D3:I3)", sh.getRow(2).getCell(9).getCellFormula());      // BBF + 5 items
+        }
+
+        // Import that same file into Term 3: preview changes nothing, apply fills the invoice
+        var file = new org.springframework.mock.web.MockMultipartFile("file", "INVOICE.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsx);
+        JsonNode prev = body(call(multipart("/api/fees/terms/2027/3/import").file(file), secretary).andExpect(status().isOk()));
+        assertEquals(1, prev.get("matched").size());
+        assertFalse(prev.get("applied").asBoolean());
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM fee_charges WHERE academic_year = '2027' AND term = 3", Long.class));
+        JsonNode done = body(call(multipart("/api/fees/terms/2027/3/import").file(file).param("apply", "true"), secretary).andExpect(status().isOk()));
+        assertTrue(done.get("applied").asBoolean());
+        assertEquals(28000L, jdbc.queryForObject("SELECT sum(amount) FROM fee_charges WHERE academic_year = '2027' AND term = 3", Long.class));
+
+        var bad = new org.springframework.mock.web.MockMultipartFile("file", "notes.txt", "text/plain", "hello".getBytes());
+        call(multipart("/api/fees/terms/2027/3/import").file(bad), secretary).andExpect(status().isBadRequest());
+        call(multipart("/api/fees/terms/2027/3/import").file(file), teacher).andExpect(status().isForbidden());
     }
 
     // ── transfer letter ──
@@ -516,7 +574,9 @@ class RecordsIntegrationTest {
     }
 
     private ResultActions call(MockHttpServletRequestBuilder req, String token) throws Exception {
-        return mvc.perform(req.header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON));
+        req.header("Authorization", "Bearer " + token);
+        if (!(req instanceof org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder)) req.contentType(MediaType.APPLICATION_JSON);
+        return mvc.perform(req);
     }
 
     private JsonNode body(ResultActions r) throws Exception {

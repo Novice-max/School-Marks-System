@@ -24,3 +24,29 @@ export function MatchChip({ row, t }) {
     : diff < 0 ? [t.warningBg, t.warningText, `${ksh(-diff)} to enter`] : [t.dangerBg, t.danger, `${ksh(diff)} over Excel`];
   return <span style={{ background: bg, color: fg, fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 999, whiteSpace: 'nowrap' }}>{label}</span>;
 }
+
+/** Opens a PDF blob in a new tab (or downloads it if pop-ups are blocked); saves other files. */
+export function deliver(blob, name, type) {
+  const url = URL.createObjectURL(new Blob([blob], { type }));
+  const isPdf = type === 'application/pdf';
+  if (!isPdf || !window.open(url, '_blank')) {
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+/** Readable message from a failed request, including blob (file) responses. */
+export async function errorText(e, fallback) {
+  try {
+    const d = e.response?.data;
+    if (d instanceof Blob) return JSON.parse(await d.text()).message || fallback;
+    return d?.message || fallback;
+  } catch { return fallback; }
+}
+
+export const INVOICE_ITEMS = [
+  ['REGISTRATION', 'Registration'], ['TUITION', 'Tuition'], ['TRANSPORT', 'Transport'], ['LUNCH', 'Lunch'],
+  ['SATURDAY_CLASSES', 'Sat. classes'], ['PROJECT_TRIP', 'Project / trip'], ['UNIFORM', 'Uniform'],
+];

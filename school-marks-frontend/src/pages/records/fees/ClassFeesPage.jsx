@@ -70,11 +70,11 @@ export default function ClassFeesPage() {
   const printBook = async () => {
     setPrinting(true);
     try {
-      const res = await getBlackBookPdf(year, term, classId);
+      const res = await getBlackBookPdf(year, classId);
       const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
       if (!window.open(url, '_blank')) {
         const a = document.createElement('a');
-        a.href = url; a.download = `Black book ${className} Term ${term} ${year}.pdf`;
+        a.href = url; a.download = `Black book ${className} ${year}.pdf`;
         document.body.appendChild(a); a.click(); a.remove();
       }
       setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -100,14 +100,14 @@ export default function ClassFeesPage() {
   return (
     <div>
       <div style={{ fontSize: 13, color: t.textMuted, marginBottom: 8 }}>
-        <Link to={`/records/fees?year=${year}&term=${term}`} style={{ color: t.accent, textDecoration: 'none' }}>Fees</Link> › Term {term} {year}
+        <Link to={`/records/fees/${year}?term=${term}&tab=receipts`} style={{ color: t.accent, textDecoration: 'none' }}>Fees {year}</Link> › Term {term} › Receipts
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
-        <h1 style={{ ...s.title, margin: 0 }}>{className} · Term {term} {year}</h1>
+        <h1 style={{ ...s.title, margin: 0 }}>{className} · receipts · Term {term} {year}</h1>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
           {rows && <span style={{ color: t.textMuted, fontWeight: 600 }}>{matched} of {inExcel} learners match the Excel</span>}
           <button style={{ ...s.btn, padding: '9px 16px' }} disabled={!rows || printing} onClick={printBook}>
-            {printing ? 'Preparing…' : '🖨️ Black book PDF'}
+            {printing ? 'Preparing…' : `🖨️ Black book ${year} (Terms 1–3)`}
           </button>
         </div>
       </div>

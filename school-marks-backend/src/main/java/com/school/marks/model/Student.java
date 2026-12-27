@@ -57,6 +57,9 @@ public class Student {
     /** Class the learner joined in (grade level, -2 = Playgroup). Only needed when the system can't tell from its own history. */
     private Integer admissionGradeLevel;
 
+    /** Fees paid by a sponsor: invoiced 0, shown with a SPONSORED tag */
+    private Boolean sponsored;
+
     // Kept for the existing code: always equal to (status == ACTIVE).
     // Change it only through setStatus(), never directly.
     @Builder.Default

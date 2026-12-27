@@ -143,4 +143,20 @@ export const getFeeBook        = (studentId)             => api.get(`/fees/stude
 export const getFeeReceipts    = (studentId, year, term) => api.get(`/fees/students/${studentId}/receipts`, { params: { year, term } });
 export const addFeeReceipt     = (data)                  => api.post('/fees/receipts', data);
 export const deleteFeeReceipt  = (id)                    => api.delete(`/fees/receipts/${id}`);
-export const getBlackBookPdf   = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/class/${classId}/black-book`, { responseType: 'blob' });
+export const getBlackBookPdf   = (year, classId)         => api.get(`/fees/years/${year}/class/${classId}/black-book`, { responseType: 'blob' });
+export const getFeeYears       = ()                      => api.get('/fees/years');
+export const getFeeClasses     = (year)                  => api.get(`/fees/years/${year}/classes`);
+export const getInvoice        = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/class/${classId}/invoice`);
+export const setFeeCharge      = (data)                  => api.put('/fees/charges', data);
+export const copyPrevInvoice   = (year, term, classId)   => api.post(`/fees/terms/${year}/${term}/class/${classId}/copy-previous`);
+export const setClassItem      = (year, term, classId, data) => api.post(`/fees/terms/${year}/${term}/class/${classId}/set-item`, data);
+export const setSponsored      = (studentId, sponsored)  => api.put(`/fees/students/${studentId}/sponsored`, { sponsored });
+export const getInvoicePdf     = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/invoice.pdf`, { params: classId ? { classId } : {}, responseType: 'blob' });
+export const getInvoiceXlsx    = (year, term)            => api.get(`/fees/terms/${year}/${term}/invoice.xlsx`, { responseType: 'blob' });
+export const importInvoice     = (year, term, file, apply, matches) => {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('apply', apply ? 'true' : 'false');
+  if (matches) fd.append('matches', JSON.stringify(matches));
+  return api.post(`/fees/terms/${year}/${term}/import`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+};

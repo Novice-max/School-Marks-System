@@ -3,6 +3,7 @@ import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { isAdminLike, isSuperAdmin, isHeadteacher, isSecretary, roleLabel } from '../utils/roles';
+import { getFeeYears } from '../api/client';
 
 /* ─── nav definitions ─── */
 const adminLinks = [
@@ -124,6 +125,10 @@ export default function Layout({ children }) {
   const { tokens, isDark, toggleTheme } = useTheme();
   const navigate                = useNavigate();
   const location                = useLocation();
+  const [feeYears, setFeeYears]  = useState([]);
+  useEffect(() => {
+    if (isSecretary(user) || isSuperAdmin(user)) getFeeYears().then(r => setFeeYears(r.data)).catch(() => setFeeYears([]));
+  }, [user]);
   const links                   = isSuperAdmin(user)  ? [controlRoomLink, ...adminLinks, ...officeLinksForSuper]
                                 : isHeadteacher(user) ? headteacherLinks
                                 : isSecretary(user)   ? secretaryLinks
@@ -570,7 +575,18 @@ export default function Layout({ children }) {
               <span style={S.navIcon}>{link.icon}</span>
               <span style={S.navLabel}>{link.label}</span>
             </NavLink>
-          ))}
+          )).flatMap((el, i) => {
+            // School years under "Fees · black book"
+            const link = links[i];
+            if (link.to !== '/records/fees' || (collapsed && !isMobile) || feeYears.length === 0) return [el];
+            return [el, ...feeYears.map(y => (
+              <NavLink key={`fees-${y}`} to={`/records/fees/${y}`} title={`Fees ${y}`}
+                style={({ isActive }) => ({ ...S.navLink, padding: '7px 12px 7px 46px', fontSize: 13,
+                                            ...(isActive ? { color: tokens.accent, fontWeight: 700 } : {}) })}>
+                <span style={S.navLabel}>{y}</span>
+              </NavLink>
+            ))];
+          })}
         </nav>
 
         {/* Footer */}

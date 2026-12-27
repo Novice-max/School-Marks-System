@@ -371,77 +371,183 @@ public class OfficePrintService {
     private static final DateTimeFormatter BOOK_DAY_YEAR = DateTimeFormatter.ofPattern("MMM d ''yy", Locale.ENGLISH);
 
     /**
-     * The black book for one class and term, laid out like the school's book: one account per
-     * learner, money received on the left, fees charged on the right, balanced with Balance c/d.
+     * The black book for one class and a whole school year, laid out like the school's book:
+     * one account per learner, Terms 1–3 one under the other, money received on the left, fees
+     * invoiced on the right, each term balanced with Balance c/d → Balance b/d.
      */
     @SuppressWarnings("unchecked")
-    public byte[] blackBook(String year, int term, String className, String month, List<Map<String, Object>> accounts) throws Exception {
+    public byte[] yearBlackBook(String year, String className, List<Map<String, Object>> accounts) throws Exception {
         Pdf p = new Pdf();
-        long net = accounts.stream().mapToLong(a -> (long) a.get("cd")).sum();
+        long net = 0;
+        for (Map<String, Object> a : accounts) {
+            List<Map<String, Object>> terms = (List<Map<String, Object>>) a.get("terms");
+            net += (long) terms.get(terms.size() - 1).get("cd");
+        }
         p.header("FEES BLACK BOOK", new String[][]{
-                {"Class", className}, {"Term", "Term " + term + " · " + year},
+                {"Class", className}, {"School year", year + " · Terms 1–3"},
                 {"Accounts", String.valueOf(accounts.size())},
-                {"Class balance c/d", net == 0 ? "NIL" : net < 0 ? "Cr " + String.format("%,d", -net) : String.format("%,d", net)}});
+                {"Balance c/d (latest term)", net == 0 ? "NIL" : net < 0 ? "Cr " + money(-net) : money(net)}});
         if (accounts.isEmpty()) {
-            p.doc.add(new Paragraph("No fees or receipts for this class and term.").setFont(p.italic).setFontColor(MUTED));
+            p.doc.add(new Paragraph("No fees or receipts for this class in " + year + ".").setFont(p.italic).setFontColor(MUTED));
             return p.finish();
         }
         int schoolYear = Integer.parseInt(year);
         for (Map<String, Object> a : accounts) {
-            long bd = (long) a.get("bd"), cd = (long) a.get("cd");
-            List<String[]> left = new ArrayList<>(), right = new ArrayList<>();
-            if (bd < 0) left.add(new String[]{"", "Balance b/d", money(-bd), "b"});
-            for (Map<String, Object> r : (List<Map<String, Object>>) a.get("receiptList")) {
-                LocalDate d = (LocalDate) r.get("date");
-                left.add(new String[]{d.format(d.getYear() == schoolYear ? BOOK_DAY : BOOK_DAY_YEAR), str(r.get("receiptNo")), money((long) r.get("amount")), ""});
-            }
-            if (bd > 0) right.add(new String[]{"", "Balance b/d", money(bd), "b"});
-            for (Map<String, Object> c : (List<Map<String, Object>>) a.get("charges"))
-                right.add(new String[]{month, itemName(str(c.get("item"))), money((long) c.get("amount")), ""});
-            if (cd > 0) left.add(new String[]{"", "Balance c/d", money(cd), "b"});
-            if (cd < 0) right.add(new String[]{"", "Balance c/d", money(-cd), "b"});
-            long total = Math.max(bd, 0) + (long) a.get("charged") + Math.max(-cd, 0);
-
-            String status = cd == 0 ? "NIL" : cd > 0 ? "owes " + money(cd) : "in credit " + money(-cd);
-            Table name = new Table(UnitValue.createPercentArray(new float[]{70, 30})).useAllAvailableWidth();
+            List<Map<String, Object>> terms = (List<Map<String, Object>>) a.get("terms");
+            long last = (long) terms.get(terms.size() - 1).get("cd");
+            String status = last == 0 ? "NIL" : last > 0 ? "owes " + money(last) : "in credit " + money(-last);
+            Table name = new Table(UnitValue.createPercentArray(new float[]{65, 35})).useAllAvailableWidth();
             name.addCell(new Cell().setBorder(Border.NO_BORDER).setPadding(0).add(new Paragraph()
-                    .add(new Text(str(a.get("fullName"))).setFont(p.bold).setFontSize(10))
-                    .add(new Text("  ·  Adm " + a.get("admissionNumber")).setFontColor(BOOK_BLUE).setFontSize(10))
+                    .add(new Text(str(a.get("fullName"))).setFont(p.bold).setFontSize(10.5f))
+                    .add(new Text("  ·  Adm " + a.get("admissionNumber")).setFontColor(BOOK_BLUE).setFontSize(10.5f))
                     .add(new Text(str(a.get("status")).equals("ACTIVE") ? "" : str(a.get("status")).equals("GRADUATED") ? "  (graduated)" : "  (left)").setFontColor(MUTED).setFontSize(8.5f))
                     .setMargin(0)));
             name.addCell(new Cell().setBorder(Border.NO_BORDER).setPadding(0).setTextAlignment(TextAlignment.RIGHT)
-                    .setVerticalAlignment(VerticalAlignment.BOTTOM).add(new Paragraph("Balance c/d: " + status).setFontSize(8.5f).setMargin(0)));
-            name.setBorderBottom(new SolidBorder(BOOK_BLUE, 0.8f)).setMarginBottom(0);
-
-            Table t = new Table(UnitValue.createPointArray(new float[]{44, 126, 62, 44, 189, 62})).useAllAvailableWidth().setFixedLayout();
-            String[] heads = {"Date", "Receipt No.", "Amount", "Date", "Details", "Amount"};
-            for (int i = 0; i < heads.length; i++) {
-                Cell h = bookCell(heads[i], i, p).setFontColor(BOOK_RED).setFont(p.bold).setFontSize(8)
-                        .setBorderBottom(new SolidBorder(BOOK_BLUE, 0.8f));
-                t.addCell(h);
+                    .setVerticalAlignment(VerticalAlignment.BOTTOM)
+                    .add(new Paragraph("Balance c/d after Term " + terms.get(terms.size() - 1).get("term") + ": " + status).setFontSize(8.5f).setMargin(0)));
+            name.setBorderBottom(new SolidBorder(BOOK_BLUE, 1f)).setMarginBottom(2);
+            com.itextpdf.layout.element.Div account = new com.itextpdf.layout.element.Div().setKeepTogether(true).setMarginBottom(14);
+            account.add(name);
+            for (Map<String, Object> t : terms) {
+                int term = (int) t.get("term");
+                account.add(new Paragraph("TERM " + term + " · " + year).setFont(p.bold).setFontSize(8.5f).setFontColor(NAVY)
+                        .setCharacterSpacing(1).setBackgroundColor(new DeviceRgb(241, 239, 248)).setPadding(2).setPaddingLeft(5)
+                        .setMarginTop(5).setMarginBottom(0));
+                account.add(termTable(p, t, com.school.marks.service.FeeService.termMonth(term), schoolYear));
             }
-            int n = Math.max(left.size(), right.size());
-            for (int r = 0; r < n; r++) {
-                String[] l = r < left.size() ? left.get(r) : new String[]{"", "", "", ""};
-                String[] g = r < right.size() ? right.get(r) : new String[]{"", "", "", ""};
-                for (int i = 0; i < 6; i++) {
-                    String[] side = i < 3 ? l : g;
-                    Cell c = bookCell(side[i % 3], i, p);
-                    if ("b".equals(side[3]) && i % 3 != 0) c.setFont(p.italic).setFontColor(new DeviceRgb(70, 70, 70));
-                    t.addCell(c);
-                }
-            }
-            for (int i = 0; i < 6; i++) {
-                Cell c = bookCell(i % 3 == 2 ? money(total) : "", i, p).setBorderBottom(Border.NO_BORDER);
-                if (i % 3 == 2) c.setFont(p.bold).setBorderTop(new SolidBorder(ColorConstants.BLACK, 0.8f))
-                        .setBorderBottom(new com.itextpdf.layout.borders.DoubleBorder(ColorConstants.BLACK, 2f));
-                t.addCell(c);
-            }
-            com.itextpdf.layout.element.Div account = new com.itextpdf.layout.element.Div().setKeepTogether(true).setMarginBottom(12);
-            account.add(name).add(t);
             p.doc.add(account);
         }
         return p.finish();
+    }
+
+    /** One term of one account: receipts left, fees right, balanced and double-ruled. */
+    @SuppressWarnings("unchecked")
+    private Table termTable(Pdf p, Map<String, Object> a, String month, int schoolYear) {
+        long bd = (long) a.get("bd"), cd = (long) a.get("cd");
+        List<String[]> left = new ArrayList<>(), right = new ArrayList<>();
+        if (bd < 0) left.add(new String[]{"", "Balance b/d", money(-bd), "b"});
+        for (Map<String, Object> r : (List<Map<String, Object>>) a.get("receiptList")) {
+            LocalDate d = (LocalDate) r.get("date");
+            left.add(new String[]{d.format(d.getYear() == schoolYear ? BOOK_DAY : BOOK_DAY_YEAR), str(r.get("receiptNo")), money((long) r.get("amount")), ""});
+        }
+        if (bd > 0) right.add(new String[]{"", "Balance b/d", money(bd), "b"});
+        for (Map<String, Object> c : (List<Map<String, Object>>) a.get("charges"))
+            right.add(new String[]{month, itemName(str(c.get("item"))), money((long) c.get("amount")), ""});
+        if (cd > 0) left.add(new String[]{"", "Balance c/d", money(cd), "b"});
+        if (cd < 0) right.add(new String[]{"", "Balance c/d", money(-cd), "b"});
+        long total = Math.max(bd, 0) + (long) a.get("charged") + Math.max(-cd, 0);
+
+        Table t = new Table(UnitValue.createPointArray(new float[]{44, 126, 62, 44, 189, 62})).useAllAvailableWidth().setFixedLayout();
+        String[] heads = {"Date", "Receipt No.", "Amount", "Date", "Details", "Amount"};
+        for (int i = 0; i < heads.length; i++)
+            t.addCell(bookCell(heads[i], i, p).setFontColor(BOOK_RED).setFont(p.bold).setFontSize(8)
+                    .setBorderBottom(new SolidBorder(BOOK_BLUE, 0.8f)));
+        int n = Math.max(left.size(), right.size());
+        for (int r = 0; r < n; r++) {
+            String[] l = r < left.size() ? left.get(r) : new String[]{"", "", "", ""};
+            String[] g = r < right.size() ? right.get(r) : new String[]{"", "", "", ""};
+            for (int i = 0; i < 6; i++) {
+                String[] side = i < 3 ? l : g;
+                Cell c = bookCell(side[i % 3], i, p);
+                if ("b".equals(side[3]) && i % 3 != 0) c.setFont(p.italic).setFontColor(new DeviceRgb(70, 70, 70));
+                t.addCell(c);
+            }
+        }
+        for (int i = 0; i < 6; i++) {
+            Cell c = bookCell(i % 3 == 2 ? money(total) : "", i, p).setBorderBottom(Border.NO_BORDER);
+            if (i % 3 == 2) c.setFont(p.bold).setBorderTop(new SolidBorder(ColorConstants.BLACK, 0.8f))
+                    .setBorderBottom(new com.itextpdf.layout.borders.DoubleBorder(ColorConstants.BLACK, 2f));
+            t.addCell(c);
+        }
+        return t;
+    }
+
+    // ═══════════════════════ invoice & payments (like the manager's Excel) ═══════════════════════
+
+    /**
+     * The whole school's invoice and payments for one term, one landscape page per class, laid out
+     * like the manager's Excel: class and term on top, rotated headings, Times New Roman, TOTAL row.
+     * Amount paid = receipts typed up to now. Each class is a map with name, items (headings) and rows.
+     */
+    @SuppressWarnings("unchecked")
+    public byte[] invoicePdf(String termTitle, List<Map<String, Object>> classes) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PdfDocument pdf = new PdfDocument(new PdfWriter(out));
+        pdf.getDocumentInfo().setTitle("Invoice " + termTitle);
+        PdfFont tr = PdfFontFactory.createFont(StandardFonts.TIMES_ROMAN);
+        PdfFont tb = PdfFontFactory.createFont(StandardFonts.TIMES_BOLD);
+        byte[] lb = logo();
+        PdfImageXObject logo = lb.length > 0 ? new PdfImageXObject(ImageDataFactory.create(lb)) : null;
+        pdf.addEventHandler(PdfDocumentEvent.END_PAGE, e -> {
+            if (logo == null) return;
+            PdfPage page = ((PdfDocumentEvent) e).getPage();
+            Rectangle ps = page.getPageSize();
+            float w = 400f, h = w * logo.getHeight() / logo.getWidth();
+            PdfCanvas under = new PdfCanvas(page.newContentStreamBefore(), page.getResources(), pdf);
+            under.saveState().setExtGState(new PdfExtGState().setFillOpacity(0.07f));
+            under.addXObjectWithTransformationMatrix(logo, w, 0, 0, h, (ps.getWidth() - w) / 2, (ps.getHeight() - h) / 2);
+            under.restoreState().release();
+        });
+        Document doc = new Document(pdf, PageSize.A4.rotate());
+        doc.setMargins(22, 20, 22, 20);
+        Color line = ColorConstants.BLACK;
+        boolean first = true;
+        for (Map<String, Object> c : classes) {
+            if (!first) doc.add(new AreaBreak());
+            first = false;
+            List<String> items = (List<String>) c.get("headings");
+            List<Map<String, Object>> rows = (List<Map<String, Object>>) c.get("rows");
+            int n = items.size();
+            float[] w = new float[6 + n + 1];
+            w[0] = 26; w[1] = 40; w[2] = 230; w[3] = 52;
+            for (int i = 0; i < n; i++) w[4 + i] = 52;
+            w[4 + n] = 62; w[5 + n] = 58; w[6 + n] = 58;
+            Table t = new Table(UnitValue.createPointArray(w)).useAllAvailableWidth().setFixedLayout();
+            // Title row: class name over the name column, term across the figures
+            t.addHeaderCell(new Cell(1, 2).setBorder(Border.NO_BORDER));
+            t.addHeaderCell(new Cell().add(new Paragraph(str(c.get("sheet"))).setMargin(0)).setFont(tb).setFontSize(11)
+                    .setBorder(new SolidBorder(line, 0.6f)).setPaddingLeft(4));
+            t.addHeaderCell(new Cell(1, w.length - 3).add(new Paragraph(termTitle).setMargin(0)).setFont(tb).setFontSize(11)
+                    .setBorder(new SolidBorder(line, 0.6f)).setTextAlignment(TextAlignment.CENTER));
+            String[] fixed = {"NO", "ADM", "PUPIL'S NAME"};
+            for (String h : fixed) t.addHeaderCell(new Cell().add(new Paragraph(h).setMargin(0)).setFont(tb).setFontSize(9)
+                    .setBorder(new SolidBorder(line, 0.6f)).setVerticalAlignment(VerticalAlignment.BOTTOM).setTextAlignment(TextAlignment.CENTER));
+            List<String> rot = new ArrayList<>();
+            rot.add("BBF"); rot.addAll(items); rot.add("AMOUNT INVOICE"); rot.add("AMOUNT PAID"); rot.add("BALANCE DUE");
+            for (String h : rot) t.addHeaderCell(new Cell().add(new Paragraph(h).setMargin(0).setRotationAngle(Math.PI / 2))
+                    .setFont(tb).setFontSize(8.5f).setHeight(92).setBorder(new SolidBorder(line, 0.6f))
+                    .setVerticalAlignment(VerticalAlignment.BOTTOM).setTextAlignment(TextAlignment.CENTER).setPadding(2));
+            long[] tot = new long[rot.size()];
+            int no = 0;
+            for (Map<String, Object> r : rows) {
+                no++;
+                t.addCell(xl(String.valueOf(no), tr, TextAlignment.CENTER, line));
+                t.addCell(xl(str(r.get("adm")), tb, TextAlignment.LEFT, line));
+                t.addCell(xl(str(r.get("name")), tr, TextAlignment.LEFT, line));
+                long[] v = (long[]) r.get("values");     // BBF, items..., invoiced, paid, balance
+                for (int i = 0; i < v.length; i++) {
+                    tot[i] += v[i];
+                    boolean always = i >= v.length - 3;    // invoiced, paid, balance always show a figure
+                    boolean isBold = i == v.length - 3 || i == v.length - 1;
+                    String txt = v[i] == 0 && !always ? "" : (v[i] < 0 ? "-" + money(-v[i]) : money(v[i]));
+                    if (i == v.length - 2 && v[i] == 0) txt = "";      // amount paid blank until something is paid
+                    t.addCell(xl(txt, isBold ? tb : tr, TextAlignment.RIGHT, line));
+                }
+            }
+            t.addCell(new Cell(1, 3).add(new Paragraph("TOTAL").setMargin(0)).setFont(tb).setFontSize(10)
+                    .setBorder(new SolidBorder(line, 0.6f)).setTextAlignment(TextAlignment.CENTER).setPadding(3));
+            for (long v : tot) t.addCell(xl(v < 0 ? "-" + money(-v) : money(v), tb, TextAlignment.RIGHT, line));
+            doc.add(t);
+        }
+        if (classes.isEmpty()) doc.add(new Paragraph("No classes for this term."));
+        doc.close();
+        return out.toByteArray();
+    }
+
+    private static Cell xl(String text, PdfFont f, TextAlignment a, Color line) {
+        return new Cell().add(new Paragraph(text).setMargin(0)).setFont(f).setFontSize(10).setTextAlignment(a)
+                .setBorder(new SolidBorder(line, 0.6f)).setVerticalAlignment(VerticalAlignment.MIDDLE)
+                .setPaddingTop(2.5f).setPaddingBottom(2.5f).setPaddingLeft(4).setPaddingRight(4);
     }
 
     private static Cell bookCell(String text, int col, Pdf p) {
