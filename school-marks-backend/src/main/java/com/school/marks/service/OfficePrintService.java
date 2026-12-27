@@ -362,6 +362,108 @@ public class OfficePrintService {
         return p.finish();
     }
 
+    // ═══════════════════════ fees black book ═══════════════════════
+
+    private static final Color BOOK_RED = new DeviceRgb(179, 38, 30);
+    private static final Color BOOK_BLUE = new DeviceRgb(31, 78, 154);
+    private static final Color BOOK_RULE = new DeviceRgb(157, 179, 218);
+    private static final DateTimeFormatter BOOK_DAY = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH);
+    private static final DateTimeFormatter BOOK_DAY_YEAR = DateTimeFormatter.ofPattern("MMM d ''yy", Locale.ENGLISH);
+
+    /**
+     * The black book for one class and term, laid out like the school's book: one account per
+     * learner, money received on the left, fees charged on the right, balanced with Balance c/d.
+     */
+    @SuppressWarnings("unchecked")
+    public byte[] blackBook(String year, int term, String className, String month, List<Map<String, Object>> accounts) throws Exception {
+        Pdf p = new Pdf();
+        long net = accounts.stream().mapToLong(a -> (long) a.get("cd")).sum();
+        p.header("FEES BLACK BOOK", new String[][]{
+                {"Class", className}, {"Term", "Term " + term + " · " + year},
+                {"Accounts", String.valueOf(accounts.size())},
+                {"Class balance c/d", net == 0 ? "NIL" : net < 0 ? "Cr " + String.format("%,d", -net) : String.format("%,d", net)}});
+        if (accounts.isEmpty()) {
+            p.doc.add(new Paragraph("No fees or receipts for this class and term.").setFont(p.italic).setFontColor(MUTED));
+            return p.finish();
+        }
+        int schoolYear = Integer.parseInt(year);
+        for (Map<String, Object> a : accounts) {
+            long bd = (long) a.get("bd"), cd = (long) a.get("cd");
+            List<String[]> left = new ArrayList<>(), right = new ArrayList<>();
+            if (bd < 0) left.add(new String[]{"", "Balance b/d", money(-bd), "b"});
+            for (Map<String, Object> r : (List<Map<String, Object>>) a.get("receiptList")) {
+                LocalDate d = (LocalDate) r.get("date");
+                left.add(new String[]{d.format(d.getYear() == schoolYear ? BOOK_DAY : BOOK_DAY_YEAR), str(r.get("receiptNo")), money((long) r.get("amount")), ""});
+            }
+            if (bd > 0) right.add(new String[]{"", "Balance b/d", money(bd), "b"});
+            for (Map<String, Object> c : (List<Map<String, Object>>) a.get("charges"))
+                right.add(new String[]{month, itemName(str(c.get("item"))), money((long) c.get("amount")), ""});
+            if (cd > 0) left.add(new String[]{"", "Balance c/d", money(cd), "b"});
+            if (cd < 0) right.add(new String[]{"", "Balance c/d", money(-cd), "b"});
+            long total = Math.max(bd, 0) + (long) a.get("charged") + Math.max(-cd, 0);
+
+            String status = cd == 0 ? "NIL" : cd > 0 ? "owes " + money(cd) : "in credit " + money(-cd);
+            Table name = new Table(UnitValue.createPercentArray(new float[]{70, 30})).useAllAvailableWidth();
+            name.addCell(new Cell().setBorder(Border.NO_BORDER).setPadding(0).add(new Paragraph()
+                    .add(new Text(str(a.get("fullName"))).setFont(p.bold).setFontSize(10))
+                    .add(new Text("  ·  Adm " + a.get("admissionNumber")).setFontColor(BOOK_BLUE).setFontSize(10))
+                    .add(new Text(str(a.get("status")).equals("ACTIVE") ? "" : str(a.get("status")).equals("GRADUATED") ? "  (graduated)" : "  (left)").setFontColor(MUTED).setFontSize(8.5f))
+                    .setMargin(0)));
+            name.addCell(new Cell().setBorder(Border.NO_BORDER).setPadding(0).setTextAlignment(TextAlignment.RIGHT)
+                    .setVerticalAlignment(VerticalAlignment.BOTTOM).add(new Paragraph("Balance c/d: " + status).setFontSize(8.5f).setMargin(0)));
+            name.setBorderBottom(new SolidBorder(BOOK_BLUE, 0.8f)).setMarginBottom(0);
+
+            Table t = new Table(UnitValue.createPointArray(new float[]{44, 126, 62, 44, 189, 62})).useAllAvailableWidth().setFixedLayout();
+            String[] heads = {"Date", "Receipt No.", "Amount", "Date", "Details", "Amount"};
+            for (int i = 0; i < heads.length; i++) {
+                Cell h = bookCell(heads[i], i, p).setFontColor(BOOK_RED).setFont(p.bold).setFontSize(8)
+                        .setBorderBottom(new SolidBorder(BOOK_BLUE, 0.8f));
+                t.addCell(h);
+            }
+            int n = Math.max(left.size(), right.size());
+            for (int r = 0; r < n; r++) {
+                String[] l = r < left.size() ? left.get(r) : new String[]{"", "", "", ""};
+                String[] g = r < right.size() ? right.get(r) : new String[]{"", "", "", ""};
+                for (int i = 0; i < 6; i++) {
+                    String[] side = i < 3 ? l : g;
+                    Cell c = bookCell(side[i % 3], i, p);
+                    if ("b".equals(side[3]) && i % 3 != 0) c.setFont(p.italic).setFontColor(new DeviceRgb(70, 70, 70));
+                    t.addCell(c);
+                }
+            }
+            for (int i = 0; i < 6; i++) {
+                Cell c = bookCell(i % 3 == 2 ? money(total) : "", i, p).setBorderBottom(Border.NO_BORDER);
+                if (i % 3 == 2) c.setFont(p.bold).setBorderTop(new SolidBorder(ColorConstants.BLACK, 0.8f))
+                        .setBorderBottom(new com.itextpdf.layout.borders.DoubleBorder(ColorConstants.BLACK, 2f));
+                t.addCell(c);
+            }
+            com.itextpdf.layout.element.Div account = new com.itextpdf.layout.element.Div().setKeepTogether(true).setMarginBottom(12);
+            account.add(name).add(t);
+            p.doc.add(account);
+        }
+        return p.finish();
+    }
+
+    private static Cell bookCell(String text, int col, Pdf p) {
+        Cell c = new Cell().add(new Paragraph(text == null ? "" : text).setMargin(0)).setFontSize(9)
+                .setBorder(Border.NO_BORDER).setBorderBottom(new SolidBorder(BOOK_RULE, 0.5f))
+                .setPaddingTop(2).setPaddingBottom(2).setPaddingLeft(4).setPaddingRight(4).setHeight(14.5f);
+        if (col % 3 == 2) c.setTextAlignment(TextAlignment.RIGHT);
+        if (col != 5) c.setBorderRight(new SolidBorder(BOOK_RULE, 0.5f));
+        if (col == 3) c.setBorderLeft(new SolidBorder(BOOK_RED, 1.4f));
+        return c;
+    }
+
+    private static String money(long n) { return String.format("%,d", n); }
+
+    private static String itemName(String item) {
+        return switch (item) {
+            case "REGISTRATION" -> "Registration"; case "TUITION" -> "Tuition"; case "TRANSPORT" -> "Transport";
+            case "LUNCH" -> "Lunch"; case "SATURDAY_CLASSES" -> "Saturday classes"; case "PROJECT_TRIP" -> "Project / trip";
+            case "UNIFORM" -> "Uniform"; default -> "Other";
+        };
+    }
+
     // ═══════════════════════ school transfer letter ═══════════════════════
 
     /** The school's transfer letter, as on the paper version, with the code printed small at the bottom right. */

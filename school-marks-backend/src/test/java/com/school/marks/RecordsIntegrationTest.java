@@ -48,6 +48,7 @@ class RecordsIntegrationTest {
         r.add("jwt.secret", () -> "cmVjb3Jkcy10ZXN0LXNlY3JldC1yZWNvcmRzLXRlc3Qtc2VjcmV0LXJlY29yZHMtdGVzdC1zZWNyZXQtNjRiIQ==");
     }
 
+    @Autowired com.school.marks.service.FeeService feeService;
     @Autowired com.school.marks.service.OfficeService officeService;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -404,6 +405,14 @@ class RecordsIntegrationTest {
         assertEquals(1, sum.get("total").get("mismatches").asLong());
         assertEquals("6914", sum.get("receiptNumbers").get("cancelled").get(0).asText());
         assertEquals(0, sum.get("receiptNumbers").get("gaps").size());     // 6913, 6914 (cancelled), 6915
+
+        // Printed black book for the learner's 2026 class
+        Long cls = jdbc.queryForObject("SELECT class_id FROM student_enrollments WHERE student_id = ? AND academic_year = '2026'", Long.class, g);
+        byte[] bb = call(get("/api/fees/terms/2026/1/class/" + cls + "/black-book"), secretary).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertEquals("%PDF", new String(bb, 0, 4));
+        assertEquals(1, feeService.classBook("2026", 1, cls).size());
+        call(get("/api/fees/terms/2026/1/class/999999/black-book"), secretary).andExpect(status().isBadRequest());
 
         // Closed term: nothing can change
         long rid = body(call(get("/api/fees/students/" + g + "/receipts").param("year", "2026").param("term", "1"), secretary)).get(0).get("receiptId").asLong();

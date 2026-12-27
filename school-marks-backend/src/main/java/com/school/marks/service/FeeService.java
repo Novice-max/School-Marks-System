@@ -139,6 +139,46 @@ public class FeeService {
 
     private static void add(Map<String, Object> m, String k, long v) { m.put(k, (long) m.get(k) + v); }
 
+    /** Month a term's fees are invoiced in (printed as the date of the charges). */
+    public static String termMonth(int term) {
+        return switch (term) { case 1 -> "Jan"; case 2 -> "May"; default -> "Sep"; };
+    }
+
+    /**
+     * One class, one term: every learner's account with BBF, the items charged and the
+     * receipts, for the printed black book. Learners with nothing at all in the term are left out.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> classBook(String year, int term, Long classId) {
+        List<Map<String, Object>> rows = termRows(year, term, classId);
+        Map<Long, List<Map<String, Object>>> charges = new HashMap<>();
+        Map<Long, List<Map<String, Object>>> receipts = new HashMap<>();
+        jdbc.query("""
+                SELECT x.student_id, x.item, x.amount FROM fee_charges x
+                JOIN student_enrollments e ON e.student_id = x.student_id AND e.academic_year = x.academic_year AND e.class_id = ?
+                WHERE x.academic_year = ? AND x.term = ? ORDER BY x.charge_id""", rs -> {
+            charges.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>())
+                    .add(Map.of("item", rs.getString(2), "amount", rs.getLong(3)));
+        }, classId, year, term);
+        jdbc.query("""
+                SELECT r.student_id, r.receipt_date, r.receipt_no, r.amount FROM fee_receipts r
+                JOIN student_enrollments e ON e.student_id = r.student_id AND e.academic_year = r.academic_year AND e.class_id = ?
+                WHERE r.academic_year = ? AND r.term = ? AND NOT r.cancelled ORDER BY r.receipt_date, r.receipt_no""", rs -> {
+            receipts.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>())
+                    .add(Map.of("date", rs.getDate(2).toLocalDate(), "receiptNo", rs.getString(3), "amount", rs.getLong(4)));
+        }, classId, year, term);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            long id = (long) r.get("studentId");
+            if ((long) r.get("bd") == 0 && (long) r.get("charged") == 0 && (long) r.get("received") == 0) continue;
+            Map<String, Object> a = new LinkedHashMap<>(r);
+            a.put("charges", charges.getOrDefault(id, List.of()));
+            a.put("receiptList", receipts.getOrDefault(id, List.of()));
+            out.add(a);
+        }
+        return out;
+    }
+
     /** A learner's black book: every term from the first with figures, with items and receipts. */
     @Transactional(readOnly = true)
     public Map<String, Object> learnerBook(Long studentId) {

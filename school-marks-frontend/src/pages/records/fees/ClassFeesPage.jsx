@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { usePageStyles } from '../../../styles/pageStyles';
-import { getFeeLearners, getFeeReceipts, addFeeReceipt, deleteFeeReceipt } from '../../../api/client';
+import { getFeeLearners, getFeeReceipts, addFeeReceipt, deleteFeeReceipt, getBlackBookPdf } from '../../../api/client';
 import { ksh, bal, METHODS, METHOD_NAME, MatchChip } from './feesUi';
 
 const emptyForm = (keep = {}) => ({ receiptNo: '', amount: '', reference: '', date: keep.date || '', method: keep.method || 'MPESA_PAYBILL' });
@@ -66,6 +66,25 @@ export default function ClassFeesPage() {
     } catch (err) { toast.error(err.response?.data?.message || 'Could not save'); }
   };
 
+  const [printing, setPrinting] = useState(false);
+  const printBook = async () => {
+    setPrinting(true);
+    try {
+      const res = await getBlackBookPdf(year, term, classId);
+      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      if (!window.open(url, '_blank')) {
+        const a = document.createElement('a');
+        a.href = url; a.download = `Black book ${className} Term ${term} ${year}.pdf`;
+        document.body.appendChild(a); a.click(); a.remove();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      let msg = 'Could not make the black book';
+      try { msg = JSON.parse(await e.response.data.text()).message || msg; } catch { /* keep default */ }
+      toast.error(msg);
+    } finally { setPrinting(false); }
+  };
+
   const next = () => {
     const i = rows.findIndex(r => r.studentId === open);
     if (i >= 0 && i < rows.length - 1) openLearner(rows[i + 1].studentId); else setOpen(null);
@@ -85,7 +104,12 @@ export default function ClassFeesPage() {
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
         <h1 style={{ ...s.title, margin: 0 }}>{className} · Term {term} {year}</h1>
-        {rows && <span style={{ color: t.textMuted, fontWeight: 600 }}>{matched} of {inExcel} learners match the Excel</span>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+          {rows && <span style={{ color: t.textMuted, fontWeight: 600 }}>{matched} of {inExcel} learners match the Excel</span>}
+          <button style={{ ...s.btn, padding: '9px 16px' }} disabled={!rows || printing} onClick={printBook}>
+            {printing ? 'Preparing…' : '🖨️ Black book PDF'}
+          </button>
+        </div>
       </div>
 
       <div style={{ ...s.card, padding: 0, overflow: 'hidden' }}>

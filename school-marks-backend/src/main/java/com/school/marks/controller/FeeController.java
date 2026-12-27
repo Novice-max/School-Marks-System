@@ -15,6 +15,23 @@ import java.util.Map;
 public class FeeController {
 
     private final FeeService fees;
+    private final com.school.marks.service.OfficePrintService printService;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    /** Printed black book for one class and term */
+    @GetMapping("/terms/{year}/{term}/class/{classId}/black-book")
+    public org.springframework.http.ResponseEntity<byte[]> blackBook(@PathVariable String year, @PathVariable int term,
+                                                                     @PathVariable Long classId) throws Exception {
+        check(year, term);
+        Integer grade = jdbc.query("SELECT grade_level FROM classes WHERE class_id = ? AND academic_year = ?",
+                rs -> rs.next() ? rs.getInt(1) : null, classId, year);
+        if (grade == null) throw new IllegalArgumentException("No such class in " + year);
+        String name = switch (grade) { case -2 -> "Playgroup"; case -1 -> "PP1"; case 0 -> "PP2"; default -> "Grade " + grade; };
+        byte[] pdf = printService.blackBook(year, term, name, FeeService.termMonth(term), fees.classBook(year, term, classId));
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Content-Disposition", "inline; filename=\"Black book " + name + " Term " + term + " " + year + ".pdf\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF).body(pdf);
+    }
 
     @GetMapping("/terms/{year}/{term}")
     public Map<String, Object> summary(@PathVariable String year, @PathVariable int term) {

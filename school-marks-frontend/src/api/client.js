@@ -143,3 +143,4 @@ export const getFeeBook        = (studentId)             => api.get(`/fees/stude
 export const getFeeReceipts    = (studentId, year, term) => api.get(`/fees/students/${studentId}/receipts`, { params: { year, term } });
 export const addFeeReceipt     = (data)                  => api.post('/fees/receipts', data);
 export const deleteFeeReceipt  = (id)                    => api.delete(`/fees/receipts/${id}`);
+export const getBlackBookPdf   = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/class/${classId}/black-book`, { responseType: 'blob' });
