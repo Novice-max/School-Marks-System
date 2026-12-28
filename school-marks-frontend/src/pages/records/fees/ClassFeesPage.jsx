@@ -1,3 +1,4 @@
+import { saveFile } from '../../../utils/files';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -81,13 +82,7 @@ export default function ClassFeesPage() {
     setPrinting(true);
     try {
       const res = await getBlackBookPdf(year, classId);
-      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-      if (!window.open(url, '_blank')) {
-        const a = document.createElement('a');
-        a.href = url; a.download = `Black book ${className} ${year}.pdf`;
-        document.body.appendChild(a); a.click(); a.remove();
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      saveFile(res.data, `Black book ${className} ${year}.pdf`, 'application/pdf');
     } catch (e) {
       let msg = 'Could not make the black book';
       try { msg = JSON.parse(await e.response.data.text()).message || msg; } catch { /* keep default */ }

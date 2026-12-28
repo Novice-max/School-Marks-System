@@ -1,3 +1,4 @@
+import { saveFile } from '../../../utils/files';
 // Shared bits for the fee (black book) pages.
 
 /** KSh with thousands separators; negative = credit shown as "Cr 1,000" */
@@ -27,14 +28,7 @@ export function MatchChip({ row, t }) {
 
 /** Opens a PDF blob in a new tab (or downloads it if pop-ups are blocked); saves other files. */
 export function deliver(blob, name, type) {
-  const url = URL.createObjectURL(new Blob([blob], { type }));
-  const isPdf = type === 'application/pdf';
-  if (!isPdf || !window.open(url, '_blank')) {
-    const a = document.createElement('a');
-    a.href = url; a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-  }
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  saveFile(blob, name, type);
 }
 
 /** Readable message from a failed request, including blob (file) responses. */

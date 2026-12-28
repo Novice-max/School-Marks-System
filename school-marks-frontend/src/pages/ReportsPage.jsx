@@ -3,16 +3,14 @@ import { getClasses, downloadMarklist, downloadTermReport, getAcademicYears } fr
 import api from '../api/client';
 import { usePageStyles } from '../styles/pageStyles';
 import toast from 'react-hot-toast';
+import { saveFile } from '../utils/files';
 
-function savePdf(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a   = document.createElement('a');
-  a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
-}
+const savePdf = (blob, filename) => saveFile(blob, filename, 'application/pdf');
 
+// Preview only: opens the PDF in a tab to look at. Saving from that tab gives a random name,
+// so the Download button next to it is the one that names the file.
 function previewPdf(blob) {
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
   window.open(url, '_blank');
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -97,13 +95,16 @@ export default function ReportsPage() {
     api.get(`/records/students/class/${cardClass}`).then(r => setStudents(r.data));
   }, [cardClass]);
 
+  const shortCls = (id) => { const c = classes.find(x => x.classId == id); return c ? (c.gradeLevel === -2 ? 'Playgroup' : c.gradeLevel === -1 ? 'PP1' : c.gradeLevel === 0 ? 'PP2' : `Grade ${c.gradeLevel}`) : ''; };
+  const examLabel = () => { const e = exams.find(x => x.examId == listExam); return e ? `${e.examName} Term ${e.term} ${e.academicYear}` : `exam ${listExam}`; };
+  const studentLabel = () => { const st = students.find(x => x.studentId == cardStudent); return st ? `${st.admissionNumber} ${st.firstName} ${st.lastName}` : `learner ${cardStudent}`; };
+
   const dlMarklist = async () => {
     if (!listExam) { toast.error('Select an exam'); return; }
     setLoading('list');
     try {
       const { data } = await downloadMarklist(listExam);
-      savePdf(data, `marklist_exam_${listExam}.pdf`);
-      toast.success('Marklist downloaded');
+      savePdf(data, `Marklist ${shortCls(listClass)} ${examLabel()}.pdf`);
     } catch { toast.error('Failed to generate marklist'); }
     finally { setLoading(''); }
   };
@@ -123,8 +124,7 @@ export default function ReportsPage() {
     setLoading('sheet');
     try {
       const { data } = await downloadTermReport(cardStudent, cardClass, cardTerm, cardYear);
-      savePdf(data, `report_student_${cardStudent}_term${cardTerm}.pdf`);
-      toast.success('Report card downloaded');
+      savePdf(data, `Report card ${studentLabel()} Term ${cardTerm} ${cardYear}.pdf`);
     } catch { toast.error('No exam data found for this term — ensure marks are entered'); }
     finally { setLoading(''); }
   };
@@ -147,10 +147,7 @@ export default function ReportsPage() {
         `/reports/termreport/class/${cardClass}/${cardTerm}/${cardYear}`,
         { responseType: 'blob' }
       );
-      const cls = classes.find(c => c.classId == cardClass);
-      const label = cls ? classLabel(cls).replace(/[^a-zA-Z0-9]/g, '_') : `class_${cardClass}`;
-      savePdf(data, `all_reports_${label}_term${cardTerm}_${cardYear}.pdf`);
-      toast.success('All report cards downloaded');
+      savePdf(data, `Report cards ${shortCls(cardClass)} Term ${cardTerm} ${cardYear}.pdf`);
     } catch { toast.error('Failed — ensure marks are entered for this term'); }
     finally { setLoading(''); }
   };
@@ -162,8 +159,7 @@ export default function ReportsPage() {
         `/reports/school/${schoolYear}/${schoolTerm}/${schoolExam}`,
         { responseType: 'blob' }
       );
-      savePdf(data, `school_report_${schoolYear}_term${schoolTerm}.pdf`);
-      toast.success('School report downloaded');
+      savePdf(data, `School report ${schoolExam} Term ${schoolTerm} ${schoolYear}.pdf`);
     } catch { toast.error('Failed — ensure exams exist for the selected period'); }
     finally { setLoading(''); }
   };

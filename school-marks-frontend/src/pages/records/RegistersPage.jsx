@@ -1,3 +1,4 @@
+import { saveFile } from '../../utils/files';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -46,25 +47,18 @@ export default function RegistersPage() {
   const total = chosen.reduce((n, c) => n + c.learners.length, 0);
 
   const [busy, setBusy] = useState(false);
-  const pdfName = () => type === 'register' ? `Class register Term ${term} ${year}`
-    : type === 'admission' ? `Admission numbers Term ${term} ${year}`
+  const which = () => classId === 'all' ? 'all classes' : shortClass((classes || []).find(c => String(c.classId) === String(classId))?.name || '');
+  const pdfName = () => type === 'register' ? `Class register ${which()} Term ${term} ${year}`
+    : type === 'admission' ? `Admission numbers ${which()} Term ${term} ${year}`
     : `Learner movement ${Number(term) === 0 ? year : `Term ${term} ${year}`}`;
 
-  /** Gets the PDF from the server; open = show it in a new tab (print from there), otherwise download it. */
-  const getPdf = async (open) => {
+  /** Gets the PDF from the server and saves it under a proper name. */
+  const getPdf = async () => {
     setBusy(true);
     try {
       const params = type === 'movement' ? { year, term } : { term, ...(classId !== 'all' ? { classId } : {}) };
       const res = await printOfficeList(type, params);
-      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-      // Open in a new tab (same way as report cards); if the browser blocks it, download instead
-      if (!open || !window.open(url, '_blank')) {
-        if (open) toast('Pop-up blocked, so the PDF was downloaded instead');
-        const a = document.createElement('a');
-        a.href = url; a.download = `${pdfName()}.pdf`;
-        document.body.appendChild(a); a.click(); a.remove();
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      saveFile(res.data, `${pdfName()}.pdf`, 'application/pdf');
     } catch (e) {
       let msg = 'Could not make the PDF';
       try { msg = JSON.parse(await e.response.data.text()).message || msg; } catch { /* keep default */ }
@@ -113,10 +107,9 @@ export default function RegistersPage() {
             </div>
           )}
           {termSelect(type === 'movement')}
-          <button style={{ ...s.btn, padding: '10px 20px' }} disabled={!ready || busy} onClick={() => getPdf(true)}>
-            {busy ? 'Preparing…' : '🖨️ Open PDF to print'}
+          <button style={{ ...s.btn, padding: '10px 20px' }} disabled={!ready || busy} onClick={() => getPdf()}>
+            {busy ? 'Preparing…' : '⬇️ Download PDF'}
           </button>
-          <button style={{ ...s.btnCancel, padding: '10px 20px', color: t.text }} disabled={!ready || busy} onClick={() => getPdf(false)}>⬇️ Download PDF</button>
         </div>
 
         {/* On-screen preview */}

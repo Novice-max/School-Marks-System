@@ -1,3 +1,4 @@
+import { saveFile } from '../../utils/files';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { getTransferLetterInfo, printTransferLetter } from '../../api/client';
@@ -28,13 +29,7 @@ export default function TransferLetterDialog({ studentId, s, t, onClose, onPrint
     setBusy(true);
     try {
       const res = await printTransferLetter(studentId, form);
-      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-      if (!window.open(url, '_blank')) {
-        const a = document.createElement('a');
-        a.href = url; a.download = `Transfer letter ${info.admissionNumber}.pdf`;
-        document.body.appendChild(a); a.click(); a.remove();
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      saveFile(res.data, `Transfer letter ${info.admissionNumber} ${info.fullName}.pdf`, 'application/pdf');
       toast.success('Transfer letter ready');
       onPrinted?.();
       onClose();
