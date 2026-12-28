@@ -304,7 +304,7 @@ public class FeeService {
 
     /** Month a term's fees are invoiced in (printed as the date of the charges). */
     public static String termMonth(int term) {
-        return switch (term) { case 1 -> "Jan"; case 2 -> "May"; default -> "Sep"; };
+        return switch (term) { case 1 -> "Jan"; case 2 -> "May"; default -> "Aug"; };
     }
 
     /**
