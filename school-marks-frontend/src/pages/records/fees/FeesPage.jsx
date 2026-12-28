@@ -72,18 +72,18 @@ export default function FeesPage() {
   const schoolGroup = {
     title: `Invoice & payments · Term ${term} ${year} · whole school`,
     options: [
-      { format: 'xlsx', label: 'Excel', note: "One sheet per class, with formulas, like the manager's file",
+      { format: 'xlsx', label: 'Excel',
         run: () => get('xlsx', () => getInvoiceXlsx(year, term), `INVOICE TERM ${term} ${year}.xlsx`, XLSX) },
-      { format: 'pdf', label: 'PDF', note: 'Ready to print · each class on its own page',
+      { format: 'pdf', label: 'PDF',
         run: () => get('pdf', () => getInvoicePdf(year, term), `Invoice Term ${term} ${year} whole school.pdf`, PDF) },
     ],
   };
   const classGroup = cls && {
     title: `${cls.name} · Term ${term} ${year}`,
     options: [
-      { format: 'xlsx', label: 'Excel', note: 'This class only, with formulas',
+      { format: 'xlsx', label: 'Excel',
         run: () => get('xlsx', () => getInvoiceXlsx(year, term, cls.classId), `INVOICE TERM ${term} ${year} ${cls.name.toUpperCase()}.xlsx`, XLSX) },
-      { format: 'pdf', label: 'PDF', note: 'This class only, ready to print',
+      { format: 'pdf', label: 'PDF', 
         run: () => get('pdf', () => getInvoicePdf(year, term, cls.classId), `Invoice ${cls.name} Term ${term} ${year}.pdf`, PDF) },
     ],
   };
