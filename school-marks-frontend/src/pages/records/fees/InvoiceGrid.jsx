@@ -57,9 +57,14 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
     finally { setBusy(false); }
   };
 
-  const cellIn = { width: '100%', textAlign: 'right', padding: '6px 6px', borderRadius: 6, font: 'inherit',
-                   border: `2px solid ${t.accent}`, background: t.surface, color: t.text, outline: 'none' };
-  const num = { ...s.td, textAlign: 'right', fontVariantNumeric: 'tabular-nums', padding: '8px 10px' };
+  // Every cell keeps the same size whether it is shown, hovered or being typed in, so nothing moves:
+  // the edit box fills the cell's own text line and its frame is drawn outside it (box-shadow).
+  const LINE = 20;
+  const cellIn = { display: 'block', width: '100%', height: LINE, lineHeight: `${LINE}px`, boxSizing: 'border-box',
+                   textAlign: 'right', padding: '0 4px', margin: 0, border: 0, borderRadius: 4, font: 'inherit',
+                   background: t.surface, color: t.text, outline: 'none', boxShadow: `0 0 0 2px ${t.accent}` };
+  const num = { ...s.td, textAlign: 'right', fontVariantNumeric: 'tabular-nums', padding: '10px 10px', height: LINE + 20,
+                lineHeight: `${LINE}px`, whiteSpace: 'nowrap', boxSizing: 'border-box' };
   const auto = { ...num, color: t.successText };
   const thr = { ...s.th, textAlign: 'right', padding: '10px', whiteSpace: 'normal', lineHeight: 1.2 };
 
@@ -106,13 +111,14 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
                     <tr key={r.studentId} style={s.rowBg(i)} onMouseEnter={() => setHover(r.studentId)} onMouseLeave={() => setHover(null)}>
                       <td style={{ ...s.td, color: t.textMuted }}>{i + 1}</td>
                       <td style={s.td}>{r.admissionNumber}</td>
-                      <td style={{ ...s.td, fontWeight: 600, minWidth: 180 }}>
+                      <td style={{ ...s.td, fontWeight: 600, minWidth: 260, whiteSpace: 'nowrap', lineHeight: `${LINE}px`, height: LINE + 20, boxSizing: 'border-box' }}>
                         {r.fullName}
                         {r.status !== 'ACTIVE' && <span style={{ color: t.textMuted, fontWeight: 400 }}> · {r.status === 'GRADUATED' ? 'graduated' : 'left'}</span>}
                         {' '}
-                        {(r.sponsored || (!closed && hover === r.studentId)) && <button title={closed ? '' : r.sponsored ? 'Remove the Sponsored tag' : 'Mark as sponsored (fees paid by a sponsor)'} disabled={closed}
+                        {(r.sponsored || !closed) && <button title={closed ? '' : r.sponsored ? 'Remove the Sponsored tag' : 'Mark as sponsored (fees paid by a sponsor)'} disabled={closed}
                                 onClick={() => run(() => setSponsored(r.studentId, !r.sponsored), d => d.sponsored ? `${r.fullName} marked as sponsored` : 'Sponsored tag removed')}
-                                style={{ border: 0, cursor: closed ? 'default' : 'pointer', borderRadius: 999, fontSize: 10.5, fontWeight: 800, padding: '2px 8px',
+                                style={{ visibility: r.sponsored || hover === r.studentId ? 'visible' : 'hidden', verticalAlign: 'middle', lineHeight: '14px',
+                                         border: 0, cursor: closed ? 'default' : 'pointer', borderRadius: 999, fontSize: 10.5, fontWeight: 800, padding: '2px 8px',
                                          background: r.sponsored ? '#3b2f63' : 'transparent', color: r.sponsored ? '#c4b5fd' : t.textFaint,
                                          outline: r.sponsored ? 'none' : `1px dashed ${t.border}` }}>
                           {r.sponsored ? 'SPONSORED' : '+ sponsored'}
@@ -123,10 +129,10 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
                         const key = `${r.studentId}:${k}`;
                         const v = r.items[k] || 0;
                         return (
-                          <td key={k} style={{ ...num, cursor: closed ? 'default' : 'text', minWidth: 86 }}
+                          <td key={k} style={{ ...num, cursor: closed ? 'default' : 'text', minWidth: 96, width: 96 }}
                               onClick={() => { if (!closed && editing !== key) { setEditing(key); setDraft(v ? String(v) : ''); } }}>
                             {editing === key
-                              ? <input autoFocus style={cellIn} value={draft} inputMode="numeric"
+                              ? <input ref={el => { if (el && document.activeElement !== el) { el.focus({ preventScroll: true }); el.select(); } }} style={cellIn} value={draft} inputMode="numeric"
                                        onChange={e => setDraft(e.target.value)} onBlur={() => save(r, k)}
                                        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditing(null); }} />
                               : v ? ksh(v) : <span style={{ color: t.textFaint }}>–</span>}

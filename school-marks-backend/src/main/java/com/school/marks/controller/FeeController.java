@@ -100,6 +100,39 @@ public class FeeController {
                 "Invoice Term " + term + " " + year + " " + label + ".pdf", "application/pdf");
     }
 
+    // ── printed invoices (one page per learner) ──
+
+    @GetMapping("/terms/{year}/{term}/print-invoices")
+    public List<Map<String, Object>> printList(@PathVariable String year, @PathVariable int term,
+                                               @RequestParam(required = false) Long classId) {
+        check(year, term);
+        if (classId != null) className(classId, year);
+        return fees.printRows(year, term, classId);
+    }
+
+    /**
+     * Prints learners' invoices. Body: date (yyyy-MM-dd, used only for invoices printed for the first time),
+     * studentIds (the ticked learners; empty = the whole class, or whole school when classId is empty).
+     */
+    @PostMapping("/terms/{year}/{term}/print-invoices.pdf")
+    public org.springframework.http.ResponseEntity<byte[]> printInvoices(@PathVariable String year, @PathVariable int term,
+                                                                         @RequestBody Map<String, Object> body) throws Exception {
+        check(year, term);
+        Long classId = body.get("classId") == null || body.get("classId").toString().isBlank() ? null : Long.valueOf(body.get("classId").toString());
+        String label = classId == null ? "whole school" : className(classId, year);
+        java.time.LocalDate date = null;
+        if (body.get("date") != null && !body.get("date").toString().isBlank()) {
+            try { date = java.time.LocalDate.parse(body.get("date").toString()); }
+            catch (Exception e) { throw new IllegalArgumentException("The invoice date could not be read"); }
+        }
+        List<Long> ids = new java.util.ArrayList<>();
+        if (body.get("studentIds") instanceof List<?> l) for (Object o : l) ids.add(Long.valueOf(o.toString()));
+        List<Map<String, Object>> rows = fees.issueInvoices(year, term, classId, ids, date);
+        String name = rows.size() == 1 ? "Invoice " + rows.get(0).get("admissionNumber") + " " + rows.get(0).get("fullName")
+                : "Invoices " + label;
+        return file(printService.learnerInvoices(year, term, rows), name + " Term " + term + " " + year + ".pdf", "application/pdf");
+    }
+
     @GetMapping("/terms/{year}/{term}/invoice.xlsx")
     public org.springframework.http.ResponseEntity<byte[]> invoiceXlsx(@PathVariable String year, @PathVariable int term) throws Exception {
         check(year, term);

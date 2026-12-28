@@ -23,6 +23,7 @@ import com.itextpdf.layout.element.AreaBreak;
 import com.itextpdf.layout.element.Cell;
 import com.itextpdf.layout.element.Image;
 import com.itextpdf.layout.element.Paragraph;
+import com.itextpdf.layout.element.Tab;
 import com.itextpdf.layout.element.Table;
 import com.itextpdf.layout.element.Text;
 import com.itextpdf.layout.properties.TextAlignment;
@@ -542,6 +543,174 @@ public class OfficePrintService {
         if (classes.isEmpty()) doc.add(new Paragraph("No classes for this term."));
         doc.close();
         return out.toByteArray();
+    }
+
+    // ═══════════════════════ learners' invoices (one A4 page each) ═══════════════════════
+
+    private static final String INVOICE_PO_BOX = "P.O BOX 65039-00618";
+    private static final DateTimeFormatter SLASH = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static byte[] invoiceLogoBytes;
+
+    private static synchronized byte[] invoiceLogo() {
+        if (invoiceLogoBytes == null) {
+            try (InputStream in = OfficePrintService.class.getResourceAsStream("/static/invoice_logo.png")) {
+                invoiceLogoBytes = in == null ? logo() : in.readAllBytes();
+            } catch (Exception e) {
+                log.warn("Invoice logo could not be read", e);
+                invoiceLogoBytes = logo();
+            }
+        }
+        return invoiceLogoBytes;
+    }
+
+    /**
+     * The school's invoice, one learner per A4 page, laid out like the invoice Excel:
+     * address, invoice box (term, date, number), Bill to, the items, total and how to pay.
+     * Each row is a map from FeeService.printRows / issueInvoices.
+     */
+    @SuppressWarnings("unchecked")
+    public byte[] learnerInvoices(String year, int term, List<Map<String, Object>> rows) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PdfDocument pdf = new PdfDocument(new PdfWriter(out));
+        pdf.getDocumentInfo().setTitle("Invoices Term " + term + " " + year);
+        PdfFont tr = PdfFontFactory.createFont(StandardFonts.TIMES_ROMAN);
+        PdfFont tb = PdfFontFactory.createFont(StandardFonts.TIMES_BOLD);
+        PdfFont ti = PdfFontFactory.createFont(StandardFonts.TIMES_ITALIC);
+        PdfFont tbi = PdfFontFactory.createFont(StandardFonts.TIMES_BOLDITALIC);
+        byte[] lb = invoiceLogo();
+        PdfImageXObject logo = null;
+        if (lb.length > 0) {
+            try { logo = new PdfImageXObject(ImageDataFactory.create(lb)); }
+            catch (Exception e) { log.warn("Invoice logo could not be decoded", e); }
+        }
+        Color line = ColorConstants.BLACK;
+        float fs = 11.5f, rowH = 17.5f, left = 47f;
+        String heading = "INVOICE: TERM " + term + " " + year;
+
+        for (Map<String, Object> r : rows) {
+            PdfPage page = pdf.addNewPage(PageSize.A4);
+            Rectangle ps = page.getPageSize();
+            float H = ps.getHeight();
+
+            // Watermark: the school badge stretched wide behind the bill and the items
+            if (logo != null) {
+                float w = 480f, h = 420f;
+                PdfCanvas under = new PdfCanvas(page.newContentStreamBefore(), page.getResources(), pdf);
+                under.saveState().setExtGState(new PdfExtGState().setFillOpacity(0.08f));
+                under.addXObjectWithTransformationMatrix(logo, w, 0, 0, h, (ps.getWidth() - w) / 2, H - 600f);
+                under.restoreState().release();
+            }
+            PdfCanvas pc = new PdfCanvas(page);
+
+            // School name and address, top left
+            com.itextpdf.layout.Canvas head = new com.itextpdf.layout.Canvas(pc, new Rectangle(left, 0, 400, H - 70));
+            for (String txt : new String[]{"SANTA ANA CALM WATERS ACADEMY", INVOICE_PO_BOX, "RUARAKA, NAIROBI", "KENYA"})
+                head.add(new Paragraph(txt).setFont(tb).setFontSize(13.5f).setMargin(0).setFixedLeading(20.5f));
+            head.close();
+
+            // Invoice box, right
+            Table box = new Table(UnitValue.createPointArray(new float[]{124.5f, 124.5f})).setFixedLayout();
+            box.addCell(new Cell(1, 2).add(new Paragraph(heading).setMargin(0)).setFont(tb).setFontSize(fs)
+                    .setTextAlignment(TextAlignment.CENTER).setBorder(new SolidBorder(line, 0.75f)).setHeight(rowH).setPadding(1.5f));
+            box.addCell(invCell("Date:", tb, fs, TextAlignment.CENTER, line, rowH));
+            box.addCell(invCell("Invoice No:", tb, fs, TextAlignment.CENTER, line, rowH));
+            String d = str(r.get("invoiceDate"));
+            box.addCell(invCell(d.isEmpty() ? "" : LocalDate.parse(d).format(SLASH), tb, fs, TextAlignment.CENTER, line, rowH));
+            box.addCell(invCell(r.get("invoiceNo") == null ? "" : String.valueOf(r.get("invoiceNo")), tr, fs, TextAlignment.CENTER, line, rowH));
+            place(pc, box, 324f, 170f, 249f, H);
+
+            // Bill to, left
+            Table bill = new Table(UnitValue.createPointArray(new float[]{277f})).setFixedLayout();
+            String cls = str(r.get("className"));
+            bill.addCell(invCell("BILL TO:-", tb, fs, TextAlignment.CENTER, line, rowH));
+            bill.addCell(invCell(str(r.get("fullName")).toUpperCase(Locale.ENGLISH), tb, fs, TextAlignment.CENTER, line, rowH));
+            bill.addCell(invCell((cls.isEmpty() ? "" : cls.toUpperCase(Locale.ENGLISH) + "  ·  ") + "ADM " + str(r.get("admissionNumber")),
+                    tb, fs, TextAlignment.CENTER, line, rowH));
+            place(pc, bill, left, 255f, 277f, H);
+
+            // Items
+            Map<String, Long> lines = (Map<String, Long>) r.get("lines");
+            long bd = ((Number) r.get("bd")).longValue();
+            long total = ((Number) r.get("total")).longValue();
+            Table t = new Table(UnitValue.createPointArray(new float[]{28f, 235f, 112f, 151f})).setFixedLayout();
+            t.addCell(invCell("NO", tb, fs, TextAlignment.CENTER, line, rowH).setPaddingLeft(1).setPaddingRight(1));
+            t.addCell(invCell("ITEM DESCRIPTION", tb, fs, TextAlignment.LEFT, line, rowH));
+            t.addCell(invCell("PRICE", tb, fs, TextAlignment.CENTER, line, rowH));
+            t.addCell(invCell("AMOUNT (Ksh)", tb, fs, TextAlignment.CENTER, line, rowH));
+            Object[][] items = {
+                    {bd < 0 ? new Text("Overpayment").setFont(tr) : new Text("Balance due").setFont(tr), null, bd},
+                    {new Text("Admission fee ").setFont(tr), new Text("(Once)").setFont(ti), lines.getOrDefault("REGISTRATION", 0L)},
+                    {new Text("Tuition fee @ ").setFont(tr), new Text("Term").setFont(ti), lines.getOrDefault("TUITION", 0L)},
+                    {new Text("Transport @ ").setFont(tr), new Text("Term (Optional)").setFont(ti), lines.getOrDefault("TRANSPORT", 0L)},
+                    {new Text("Lunch @ ").setFont(tr), new Text("Term (Optional)").setFont(ti), lines.getOrDefault("LUNCH", 0L)},
+                    {new Text("Uniform").setFont(tr), null, lines.getOrDefault("UNIFORM", 0L)},
+            };
+            int no = 0;
+            for (Object[] it : items) {
+                no++;
+                t.addCell(invCell(String.valueOf(no), tr, fs, TextAlignment.RIGHT, line, rowH));
+                Paragraph desc = new Paragraph().setMargin(0).add((Text) it[0]);
+                if (it[1] != null) desc.add((Text) it[1]);
+                t.addCell(new Cell().add(desc).setFontSize(fs).setBorder(new SolidBorder(line, 0.75f)).setHeight(rowH)
+                        .setPaddingTop(1.5f).setPaddingBottom(0).setPaddingLeft(4).setVerticalAlignment(VerticalAlignment.MIDDLE));
+                t.addCell(invCell("", tr, fs, TextAlignment.CENTER, line, rowH));
+                long v = (Long) it[2];
+                t.addCell(invCell(v == 0 ? "" : v < 0 ? "(" + money(-v) + ")" : money(v), tr, fs, TextAlignment.CENTER, line, rowH));
+            }
+            for (int i = 0; i < 4; i++) for (int c = 0; c < 4; c++) t.addCell(invCell("", tr, fs, TextAlignment.CENTER, line, rowH));
+            t.addCell(invCell("", tr, fs, TextAlignment.CENTER, line, 58f));
+            t.addCell(invCell("", tr, fs, TextAlignment.CENTER, line, 58f));
+            t.addCell(invCell("TOTAL", tb, fs, TextAlignment.CENTER, line, 58f));
+            t.addCell(invCell(total < 0 ? "(" + money(-total) + ")" : money(total), tb, fs, TextAlignment.CENTER, line, 58f));
+            place(pc, t, left, 356f, 526f, H);
+
+            // How to pay
+            com.itextpdf.layout.Canvas pay = new com.itextpdf.layout.Canvas(pc, new Rectangle(left, 0, 480, H - 664f));
+            pay.add(new Paragraph(new Text("MODE OF PAYMENT").setUnderline()).setFont(tb).setFontSize(fs).setMargin(0).setPaddingLeft(28).setFixedLeading(16.5f));
+            pay.add(payLine("1", new Text("PAYBILL NO: ").setFont(tr), new Text("309054").setFont(tb), fs));
+            pay.add(payLine("", new Text("ACCOUNT NO: NAME & CLASS OF YOUR CHILD").setFont(tr), null, fs));
+            pay.add(payLine("", new Text(" ").setFont(tr), null, fs));
+            pay.add(payLine("2", new Text("CO-OP BANK").setFont(tr), null, fs));
+            pay.add(payLine("", new Text("JKIA BRANCH").setFont(tr), null, fs));
+            pay.add(payLine("", new Text("A/C NO:- ").setFont(tr), new Text("01192767261000").setFont(tb), fs));
+            pay.add(payLine("", new Text("A/C NAME:- SANTA ANA CALM WATERS ACADEMY").setFont(tr), null, fs));
+            pay.close();
+
+            com.itextpdf.layout.Canvas nb = new com.itextpdf.layout.Canvas(pc, new Rectangle(left, 0, 526f, H - 806f));
+            nb.add(new Paragraph("N/B:- WE DON'T ACCEPT CASH PAYMENT").setFont(tbi).setFontSize(fs)
+                    .setFontColor(new DeviceRgb(230, 0, 0)).setTextAlignment(TextAlignment.CENTER).setMargin(0));
+            nb.close();
+            pc.release();
+        }
+        if (rows.isEmpty()) {
+            Document doc = new Document(pdf);
+            doc.add(new Paragraph("No invoices to print."));
+            doc.close();
+        } else pdf.close();
+        return out.toByteArray();
+    }
+
+    /** Lays a table out with its top edge {@code top} points below the top of the page. */
+    private static void place(PdfCanvas pc, Table t, float x, float top, float width, float pageH) {
+        com.itextpdf.layout.Canvas c = new com.itextpdf.layout.Canvas(pc, new Rectangle(x, 0, width + 1, pageH - top));
+        c.add(t.setWidth(width));
+        c.close();
+    }
+
+    private static Cell invCell(String text, PdfFont f, float size, TextAlignment a, Color line, float h) {
+        return new Cell().add(new Paragraph(text).setMargin(0)).setFont(f).setFontSize(size).setTextAlignment(a)
+                .setBorder(new SolidBorder(line, 0.75f)).setHeight(h).setVerticalAlignment(VerticalAlignment.MIDDLE)
+                .setPaddingTop(1.5f).setPaddingBottom(0).setPaddingLeft(4).setPaddingRight(4);
+    }
+
+    private static Paragraph payLine(String no, Text a, Text b, float size) {
+        Paragraph p = new Paragraph().setMargin(0).setFontSize(size).setFixedLeading(16.5f);
+        p.add(new Text(no).setFont(a.getProperty(com.itextpdf.layout.properties.Property.FONT)).setFontSize(size));
+        p.add(new Tab());
+        p.add(a);
+        if (b != null) p.add(b);
+        p.addTabStops(new com.itextpdf.layout.element.TabStop(28f));
+        return p;
     }
 
     private static Cell xl(String text, PdfFont f, TextAlignment a, Color line) {

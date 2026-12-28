@@ -543,6 +543,85 @@ public class FeeService {
         return studentRepository.findById(id).map(s -> s.getFullName() + " (" + s.getAdmissionNumber() + ")").orElse("another learner");
     }
 
+    // ════════════════════════ printed invoices ════════════════════════
+
+    /** The lines printed on a learner's invoice, in the order of the school's invoice. */
+    public static final List<String> PRINTED_ITEMS = List.of("REGISTRATION", "TUITION", "TRANSPORT", "LUNCH", "UNIFORM");
+
+    /**
+     * One row per learner for the Print invoices tab: balance brought forward, this term's printed
+     * lines, the invoice total and its number and date if it has been printed before.
+     * classId null = whole school.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> printRows(String year, int term, Long classId) {
+        List<Map<String, Object>> rows = invoiceRows(year, term, classId);
+        Map<Long, Object[]> issued = new HashMap<>();
+        jdbc.query("SELECT student_id, invoice_no, invoice_date FROM fee_invoices WHERE academic_year = ? AND term = ?",
+                rs -> { issued.put(rs.getLong(1), new Object[]{rs.getInt(2), rs.getDate(3).toLocalDate()}); }, year, term);
+        for (Map<String, Object> r : rows) {
+            @SuppressWarnings("unchecked") Map<String, Long> items = (Map<String, Long>) r.get("items");
+            Map<String, Long> lines = new LinkedHashMap<>();
+            long thisTerm = 0;
+            for (String k : PRINTED_ITEMS) {
+                long v = items.getOrDefault(k, 0L);
+                lines.put(k, v);
+                thisTerm += v;
+            }
+            long total = (long) r.get("bd") + thisTerm;
+            r.put("lines", lines);
+            r.put("thisTerm", thisTerm);
+            r.put("total", total);
+            r.put("className", r.get("gradeLevel") == null ? "" : className(((Number) r.get("gradeLevel")).intValue()));
+            Object[] inv = issued.get((Long) r.get("studentId"));
+            r.put("invoiceNo", inv == null ? null : inv[0]);
+            r.put("invoiceDate", inv == null ? null : inv[1].toString());
+            // Class and school prints take active learners with something on the invoice
+            r.put("inBulk", "ACTIVE".equals(r.get("status")) && (total != 0 || thisTerm != 0));
+        }
+        return rows;
+    }
+
+    /**
+     * Gives invoice numbers to the chosen learners who don't have one yet for this term (next number,
+     * in the order given, dated {@code date}), and returns their rows ready to print.
+     * studentIds empty = every learner of the class (or school) that class prints take.
+     */
+    @Transactional
+    public List<Map<String, Object>> issueInvoices(String year, int term, Long classId, List<Long> studentIds, LocalDate date) {
+        if (date == null) date = LocalDate.now(ZoneId.of("Africa/Nairobi"));
+        List<Map<String, Object>> all = printRows(year, term, classId);
+        List<Map<String, Object>> chosen = new ArrayList<>();
+        if (studentIds == null || studentIds.isEmpty()) {
+            for (Map<String, Object> r : all) if (Boolean.TRUE.equals(r.get("inBulk"))) chosen.add(r);
+        } else {
+            Map<Long, Map<String, Object>> byId = new HashMap<>();
+            for (Map<String, Object> r : all) byId.put((Long) r.get("studentId"), r);
+            for (Long id : new LinkedHashSet<>(studentIds)) {
+                Map<String, Object> r = byId.get(id);
+                if (r == null) throw new IllegalArgumentException("A chosen learner is not on this term's fees list");
+                chosen.add(r);
+            }
+        }
+        if (chosen.isEmpty()) throw new IllegalArgumentException("Nobody to invoice: no learner has anything to pay this term");
+
+        // One printer at a time gets numbers, so two people printing never get the same number
+        jdbc.query("SELECT pg_advisory_xact_lock(?)", rs -> null, 7_300_000L + key(year, term));
+        Integer max = jdbc.queryForObject("SELECT max(invoice_no) FROM fee_invoices WHERE academic_year = ? AND term = ?",
+                Integer.class, year, term);
+        int next = max == null ? 1 : max + 1;
+        String user = currentUser();
+        for (Map<String, Object> r : chosen) {
+            if (r.get("invoiceNo") != null) continue;
+            jdbc.update("INSERT INTO fee_invoices (student_id, academic_year, term, invoice_no, invoice_date, issued_by, issued_at) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, now())", r.get("studentId"), year, term, next, date, user);
+            r.put("invoiceNo", next);
+            r.put("invoiceDate", date.toString());
+            next++;
+        }
+        return chosen;
+    }
+
     static String className(int g) {
         return switch (g) { case -2 -> "Playgroup"; case -1 -> "PP1"; case 0 -> "PP2"; default -> "Grade " + g; };
     }

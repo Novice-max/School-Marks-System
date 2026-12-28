@@ -6,8 +6,9 @@ import { getFeeTerm, getFeeYears, getFeeClasses, getInvoicePdf, getInvoiceXlsx, 
 import { ksh, bal, deliver, errorText } from './feesUi';
 import InvoiceGrid from './InvoiceGrid';
 import ImportDialog from './ImportDialog';
+import PrintInvoices from './PrintInvoices';
 
-const TABS = [['summary', 'Summary'], ['invoices', 'Invoices'], ['receipts', 'Receipts'], ['book', 'Black book (whole year)']];
+const TABS = [['summary', 'Summary'], ['invoices', 'Invoices'], ['receipts', 'Receipts'], ['book', 'Black book (whole year)'], ['print', 'Print invoices']];
 
 /** /records/fees → the latest school year that has started (2026 first) */
 export function FeesHome() {
@@ -190,6 +191,12 @@ export default function FeesPage() {
             );
           })}
         </div>
+      )}
+
+      {/* ── Print invoices ── */}
+      {tab === 'print' && classId && (
+        <PrintInvoices year={year} term={term} classes={classes} classId={classId}
+                       setClassId={c => { setClassId(c); go({ class: c }); }} s={s} t={t} />
       )}
 
       {/* ── Black book ── */}

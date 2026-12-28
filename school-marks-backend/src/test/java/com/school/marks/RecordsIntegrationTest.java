@@ -70,7 +70,7 @@ class RecordsIntegrationTest {
     void seed() {
         jdbc.execute("TRUNCATE student_guardians, guardians, marks, exams, teacher_subject_assignments, student_enrollments, "
                 + "students, classes, academic_years, subjects, audit_log, users, teachers, transfer_letters, "
-                + "fee_charges, fee_opening_balances, fee_receipts, fee_excel_figures, fee_terms_closed RESTART IDENTITY CASCADE");
+                + "fee_charges, fee_opening_balances, fee_receipts, fee_excel_figures, fee_terms_closed, fee_invoices RESTART IDENTITY CASCADE");
         jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_enrollment_one_open ON student_enrollments (student_id) WHERE outcome = 'IN_PROGRESS'");
         jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_student_guardians_one_primary ON student_guardians (student_id) WHERE is_primary");
 
@@ -489,6 +489,38 @@ class RecordsIntegrationTest {
         var bad = new org.springframework.mock.web.MockMultipartFile("file", "notes.txt", "text/plain", "hello".getBytes());
         call(multipart("/api/fees/terms/2027/3/import").file(bad), secretary).andExpect(status().isBadRequest());
         call(multipart("/api/fees/terms/2027/3/import").file(file), teacher).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void learnerInvoicesGetNumbersOnceAndPrintOnePagePerLearner() throws Exception {
+        Long g4id = g4.getClassId();
+        Long mary = existing.getStudentId();
+        call(put("/api/fees/charges").content("{\"studentId\":" + mary + ",\"academicYear\":\"2027\",\"term\":1,\"item\":\"TUITION\",\"amount\":\"20000\"}"), secretary).andExpect(status().isOk());
+        call(put("/api/fees/charges").content("{\"studentId\":" + mary + ",\"academicYear\":\"2027\",\"term\":1,\"item\":\"SATURDAY_CLASSES\",\"amount\":\"3000\"}"), secretary).andExpect(status().isOk());
+        jdbc.update("INSERT INTO fee_opening_balances (student_id, academic_year, term, amount, source) VALUES (?, '2027', 1, -1500, 'test')", mary);
+
+        JsonNode list = body(call(get("/api/fees/terms/2027/1/print-invoices").param("classId", g4id.toString()), secretary));
+        JsonNode row = null;
+        for (JsonNode x : list) if (x.get("studentId").asLong() == mary) row = x;
+        assertEquals(20000, row.get("thisTerm").asLong());          // Saturday classes are not on the printed invoice
+        assertEquals(18500, row.get("total").asLong());             // 1,500 overpayment taken off
+        assertTrue(row.get("invoiceNo").isNull());
+
+        // First print gives number 1 and the date; a reprint keeps both
+        byte[] pdf = call(post("/api/fees/terms/2027/1/print-invoices.pdf").content("{\"classId\":" + g4id + ",\"date\":\"2027-01-05\"}"), secretary)
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        assertEquals("%PDF", new String(pdf, 0, 4));
+        java.nio.file.Files.write(java.nio.file.Path.of("/tmp/test-invoices.pdf"), pdf);
+        call(post("/api/fees/terms/2027/1/print-invoices.pdf").content("{\"studentIds\":[" + mary + "],\"date\":\"2027-02-01\"}"), secretary).andExpect(status().isOk());
+        assertEquals(1, jdbc.queryForObject("SELECT invoice_no FROM fee_invoices WHERE student_id = ? AND academic_year = '2027' AND term = 1", Integer.class, mary));
+        assertEquals("2027-01-05", jdbc.queryForObject("SELECT invoice_date::text FROM fee_invoices WHERE student_id = ?", String.class, mary));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM fee_invoices", Long.class));
+
+        // Term 2: nothing charged yet, but Term 1's unpaid balance (incl. Saturday classes) is carried: own numbering
+        call(post("/api/fees/terms/2027/2/print-invoices.pdf").content("{\"classId\":" + g4id + "}"), secretary).andExpect(status().isOk());
+        assertEquals(1, jdbc.queryForObject("SELECT invoice_no FROM fee_invoices WHERE student_id = ? AND term = 2", Integer.class, mary));
+        call(post("/api/fees/terms/2027/3/print-invoices.pdf").content("{\"studentIds\":[999999]}"), secretary).andExpect(status().isBadRequest());
+        call(get("/api/fees/terms/2027/1/print-invoices"), teacher).andExpect(status().isForbidden());
     }
 
     // ── transfer letter ──
