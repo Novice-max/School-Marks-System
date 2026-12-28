@@ -492,10 +492,13 @@ public class OfficePrintService {
         Document doc = new Document(pdf, PageSize.A4.rotate());
         doc.setMargins(22, 20, 22, 20);
         Color line = ColorConstants.BLACK;
+        // Page plan: each class starts on a new page. A class that can fit on one page is squeezed onto it
+        // (rows down to 13 pt). A longer class runs over several pages, and the last page always carries
+        // at least 4 learners with the TOTAL, so TOTAL never sits alone under a repeated header.
+        final float usable = PageSize.A4.rotate().getHeight() - 44f;   // page height minus top/bottom margins
+        final float headH = 124f, totalH = 21f, normalRow = 18f, minRow = 13f, border = 1.2f;  // measured on the printed page
         boolean first = true;
         for (Map<String, Object> c : classes) {
-            if (!first) doc.add(new AreaBreak());
-            first = false;
             List<String> items = (List<String>) c.get("headings");
             List<Map<String, Object>> rows = (List<Map<String, Object>>) c.get("rows");
             int n = items.size();
@@ -503,42 +506,71 @@ public class OfficePrintService {
             w[0] = 26; w[1] = 40; w[2] = 230; w[3] = 52;
             for (int i = 0; i < n; i++) w[4 + i] = 52;
             w[4 + n] = 62; w[5 + n] = 58; w[6 + n] = 58;
-            Table t = new Table(UnitValue.createPointArray(w)).useAllAvailableWidth().setFixedLayout();
-            // Title row: class name over the name column, term across the figures
-            t.addHeaderCell(new Cell(1, 2).setBorder(Border.NO_BORDER));
-            t.addHeaderCell(new Cell().add(new Paragraph(str(c.get("sheet"))).setMargin(0)).setFont(tb).setFontSize(11)
-                    .setBorder(new SolidBorder(line, 0.6f)).setPaddingLeft(4));
-            t.addHeaderCell(new Cell(1, w.length - 3).add(new Paragraph(termTitle).setMargin(0)).setFont(tb).setFontSize(11)
-                    .setBorder(new SolidBorder(line, 0.6f)).setTextAlignment(TextAlignment.CENTER));
-            String[] fixed = {"NO", "ADM", "PUPIL'S NAME"};
-            for (String h : fixed) t.addHeaderCell(new Cell().add(new Paragraph(h).setMargin(0)).setFont(tb).setFontSize(9)
-                    .setBorder(new SolidBorder(line, 0.6f)).setVerticalAlignment(VerticalAlignment.BOTTOM).setTextAlignment(TextAlignment.CENTER));
             List<String> rot = new ArrayList<>();
             rot.add("BBF"); rot.addAll(items); rot.add("AMOUNT INVOICE"); rot.add("AMOUNT PAID"); rot.add("BALANCE DUE");
-            for (String h : rot) t.addHeaderCell(new Cell().add(new Paragraph(h).setMargin(0).setRotationAngle(Math.PI / 2))
-                    .setFont(tb).setFontSize(8.5f).setHeight(92).setBorder(new SolidBorder(line, 0.6f))
-                    .setVerticalAlignment(VerticalAlignment.BOTTOM).setTextAlignment(TextAlignment.CENTER).setPadding(2));
-            long[] tot = new long[rot.size()];
-            int no = 0;
-            for (Map<String, Object> r : rows) {
-                no++;
-                t.addCell(xl(String.valueOf(no), tr, TextAlignment.CENTER, line));
-                t.addCell(xl(str(r.get("adm")), tb, TextAlignment.LEFT, line));
-                t.addCell(xl(str(r.get("name")), tr, TextAlignment.LEFT, line));
-                long[] v = (long[]) r.get("values");     // BBF, items..., invoiced, paid, balance
-                for (int i = 0; i < v.length; i++) {
-                    tot[i] += v[i];
-                    boolean always = i >= v.length - 3;    // invoiced, paid, balance always show a figure
-                    boolean isBold = i == v.length - 3 || i == v.length - 1;
-                    String txt = v[i] == 0 && !always ? "" : (v[i] < 0 ? "-" + money(-v[i]) : money(v[i]));
-                    if (i == v.length - 2 && v[i] == 0) txt = "";      // amount paid blank until something is paid
-                    t.addCell(xl(txt, isBold ? tb : tr, TextAlignment.RIGHT, line));
-                }
+
+            float room = usable - headH - totalH;
+            float rowH;
+            List<List<Map<String, Object>>> pages = new ArrayList<>();
+            if (rows.size() * (minRow + border) <= room) {
+                rowH = Math.min(normalRow, rows.isEmpty() ? normalRow : room / rows.size() - border);
+                pages.add(rows);
+            } else {
+                rowH = normalRow;
+                int per = Math.max(1, (int) ((usable - headH) / (rowH + border)));      // rows per full page
+                int lastRoom = Math.max(1, (int) (room / (rowH + border)));            // rows that fit with the TOTAL
+                List<Integer> sizes = new ArrayList<>();
+                int left = rows.size();
+                while (left > lastRoom) { int take = Math.min(per, left - Math.min(4, lastRoom)); sizes.add(take); left -= take; }
+                sizes.add(left);
+                int at = 0;
+                for (int k : sizes) { pages.add(rows.subList(at, at + k)); at += k; }
             }
-            t.addCell(new Cell(1, 3).add(new Paragraph("TOTAL").setMargin(0)).setFont(tb).setFontSize(10)
-                    .setBorder(new SolidBorder(line, 0.6f)).setTextAlignment(TextAlignment.CENTER).setPadding(3));
-            for (long v : tot) t.addCell(xl(v < 0 ? "-" + money(-v) : money(v), tb, TextAlignment.RIGHT, line));
-            doc.add(t);
+            float fsRow = rowH < 15.5f ? 9f : 10f;
+
+            long[] tot = new long[rot.size()];
+            for (Map<String, Object> r : rows) {
+                long[] v = (long[]) r.get("values");
+                for (int i = 0; i < v.length; i++) tot[i] += v[i];
+            }
+            int no = 0;
+            for (int pi = 0; pi < pages.size(); pi++) {
+                if (!first) doc.add(new AreaBreak());
+                first = false;
+                Table t = new Table(UnitValue.createPointArray(w)).useAllAvailableWidth().setFixedLayout();
+                // Title row: class name over the name column, term across the figures
+                t.addHeaderCell(new Cell(1, 2).setBorder(Border.NO_BORDER));
+                t.addHeaderCell(new Cell().add(new Paragraph(str(c.get("sheet")) + (pages.size() > 1 ? "  (" + (pi + 1) + "/" + pages.size() + ")" : "")).setMargin(0))
+                        .setFont(tb).setFontSize(11).setBorder(new SolidBorder(line, 0.6f)).setPaddingLeft(4));
+                t.addHeaderCell(new Cell(1, w.length - 3).add(new Paragraph(termTitle).setMargin(0)).setFont(tb).setFontSize(11)
+                        .setBorder(new SolidBorder(line, 0.6f)).setTextAlignment(TextAlignment.CENTER));
+                for (String h : new String[]{"NO", "ADM", "PUPIL'S NAME"})
+                    t.addHeaderCell(new Cell().add(new Paragraph(h).setMargin(0)).setFont(tb).setFontSize(9)
+                            .setBorder(new SolidBorder(line, 0.6f)).setVerticalAlignment(VerticalAlignment.BOTTOM).setTextAlignment(TextAlignment.CENTER));
+                for (String h : rot) t.addHeaderCell(new Cell().add(new Paragraph(h).setMargin(0).setRotationAngle(Math.PI / 2))
+                        .setFont(tb).setFontSize(8.5f).setHeight(92).setBorder(new SolidBorder(line, 0.6f))
+                        .setVerticalAlignment(VerticalAlignment.BOTTOM).setTextAlignment(TextAlignment.CENTER).setPadding(2));
+                for (Map<String, Object> r : pages.get(pi)) {
+                    no++;
+                    t.addCell(xlRow(String.valueOf(no), tr, TextAlignment.CENTER, line, rowH, fsRow));
+                    t.addCell(xlRow(str(r.get("adm")), tb, TextAlignment.LEFT, line, rowH, fsRow));
+                    t.addCell(xlRow(str(r.get("name")), tr, TextAlignment.LEFT, line, rowH, fsRow));
+                    long[] v = (long[]) r.get("values");     // BBF, items..., invoiced, paid, balance
+                    for (int i = 0; i < v.length; i++) {
+                        boolean always = i >= v.length - 3;    // invoiced, paid, balance always show a figure
+                        boolean isBold = i == v.length - 3 || i == v.length - 1;
+                        String txt = v[i] == 0 && !always ? "" : (v[i] < 0 ? "-" + money(-v[i]) : money(v[i]));
+                        if (i == v.length - 2 && v[i] == 0) txt = "";      // amount paid blank until something is paid
+                        t.addCell(xlRow(txt, isBold ? tb : tr, TextAlignment.RIGHT, line, rowH, fsRow));
+                    }
+                }
+                if (pi == pages.size() - 1) {
+                    t.addCell(new Cell(1, 3).add(new Paragraph("TOTAL").setMargin(0)).setFont(tb).setFontSize(10)
+                            .setBorder(new SolidBorder(line, 0.6f)).setTextAlignment(TextAlignment.CENTER).setPadding(3));
+                    for (long v : tot) t.addCell(xl(v < 0 ? "-" + money(-v) : money(v), tb, TextAlignment.RIGHT, line));
+                }
+                doc.add(t);
+            }
         }
         if (classes.isEmpty()) doc.add(new Paragraph("No classes for this term."));
         doc.close();
@@ -711,6 +743,13 @@ public class OfficePrintService {
         if (b != null) p.add(b);
         p.addTabStops(new com.itextpdf.layout.element.TabStop(28f));
         return p;
+    }
+
+    /** A figure cell of a fixed height, so a class can be fitted onto one page. */
+    private static Cell xlRow(String text, PdfFont f, TextAlignment a, Color line, float h, float size) {
+        return new Cell().add(new Paragraph(text).setMargin(0).setFixedLeading(size + 1)).setFont(f).setFontSize(size).setTextAlignment(a)
+                .setBorder(new SolidBorder(line, 0.6f)).setVerticalAlignment(VerticalAlignment.MIDDLE).setHeight(h)
+                .setPaddingTop(0).setPaddingBottom(0).setPaddingLeft(4).setPaddingRight(4);
     }
 
     private static Cell xl(String text, PdfFont f, TextAlignment a, Color line) {

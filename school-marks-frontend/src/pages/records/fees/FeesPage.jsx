@@ -7,6 +7,7 @@ import { ksh, bal, deliver, errorText } from './feesUi';
 import InvoiceGrid from './InvoiceGrid';
 import ImportDialog from './ImportDialog';
 import PrintInvoices from './PrintInvoices';
+import ExportButton from '../../../components/ExportButton';
 
 const TABS = [['summary', 'Summary'], ['invoices', 'Invoices'], ['receipts', 'Receipts'], ['book', 'Black book (whole year)'], ['print', 'Print invoices']];
 
@@ -67,6 +68,27 @@ export default function FeesPage() {
   const PDF = 'application/pdf';
   const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+  // Export menu: whole school on Summary; this class first, then whole school, on Invoices
+  const schoolGroup = {
+    title: `Invoice & payments · Term ${term} ${year} · whole school`,
+    options: [
+      { format: 'xlsx', label: 'Excel', note: "One sheet per class, with formulas, like the manager's file",
+        run: () => get('xlsx', () => getInvoiceXlsx(year, term), `INVOICE TERM ${term} ${year}.xlsx`, XLSX) },
+      { format: 'pdf', label: 'PDF', note: 'Ready to print · each class on its own page',
+        run: () => get('pdf', () => getInvoicePdf(year, term), `Invoice Term ${term} ${year} whole school.pdf`, PDF) },
+    ],
+  };
+  const classGroup = cls && {
+    title: `${cls.name} · Term ${term} ${year}`,
+    options: [
+      { format: 'xlsx', label: 'Excel', note: 'This class only, with formulas',
+        run: () => get('xlsx', () => getInvoiceXlsx(year, term, cls.classId), `INVOICE TERM ${term} ${year} ${cls.name.toUpperCase()}.xlsx`, XLSX) },
+      { format: 'pdf', label: 'PDF', note: 'This class only, ready to print',
+        run: () => get('pdf', () => getInvoicePdf(year, term, cls.classId), `Invoice ${cls.name} Term ${term} ${year}.pdf`, PDF) },
+    ],
+  };
+  const exportGroups = tab === 'invoices' && classGroup ? [classGroup, schoolGroup] : [schoolGroup];
+
   return (
     <div>
       <div style={{ fontSize: 13, color: t.textMuted, marginBottom: 6 }}>Fees · black book › <b style={{ color: t.text }}>{year}</b></div>
@@ -83,6 +105,7 @@ export default function FeesPage() {
                      color: tm === term ? '#fff' : t.text }}>Term {tm}</button>
         ))}
         {closed && <span style={{ color: t.textMuted, fontWeight: 600 }}>🔒 Closed</span>}
+        {(tab === 'summary' || tab === 'invoices') && <ExportButton busy={!!busy} t={t} groups={exportGroups} />}
       </div>
 
       <div style={{ display: 'flex', gap: 4, borderBottom: `1px solid ${t.border}`, marginBottom: 18, flexWrap: 'wrap' }}>
@@ -132,18 +155,8 @@ export default function FeesPage() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
-            <button style={{ ...s.btn, padding: '10px 18px' }} disabled={!!busy}
-                    onClick={() => get('pdf', () => getInvoicePdf(year, term), `Invoice Term ${term} ${year} whole school.pdf`, PDF)}>
-              {busy === 'pdf' ? 'Preparing…' : '🖨️ Print invoice & payments — whole school (PDF)'}
-            </button>
-            <button style={{ ...s.btnCancel, color: t.text, padding: '10px 18px' }} disabled={!!busy}
-                    onClick={() => get('xlsx', () => getInvoiceXlsx(year, term), `INVOICE TERM ${term} ${year}.xlsx`, XLSX)}>
-              {busy === 'xlsx' ? 'Preparing…' : '⬇️ Download as Excel'}
-            </button>
-          </div>
           <p style={{ color: t.textMuted, fontSize: 13, marginTop: 4, marginBottom: 18 }}>
-            Laid out like the manager's invoice Excel, one class per sheet. Amount paid = receipts typed up to now, so it can be printed at any stage.
+            <b>Export</b> (top right) gives the invoice &amp; payments laid out like the manager's invoice Excel, one class per sheet or page. Amount paid = receipts typed up to now, so it can be printed at any stage.
             <b> Receipts ≠ Excel</b> counts learners whose typed receipts don't yet add up to the Excel's AMOUNT PAID.
           </p>
 

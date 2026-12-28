@@ -63,7 +63,10 @@ public class FeeExcelService {
     // ═══════════════════════ export ═══════════════════════
 
     @Transactional(readOnly = true)
-    public byte[] export(String year, int term) throws Exception {
+    public byte[] export(String year, int term) throws Exception { return export(year, term, null); }
+
+    /** As above; onlyClass = just that class's sheet. */
+    public byte[] export(String year, int term, Long onlyClass) throws Exception {
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             Font title = wb.createFont(); title.setFontName("Times New Roman"); title.setFontHeightInPoints((short) 14); title.setBold(true);
             Font body = wb.createFont(); body.setFontName("Times New Roman"); body.setFontHeightInPoints((short) 16);
@@ -89,6 +92,7 @@ public class FeeExcelService {
             }
             for (Map<String, Object> c : fees.classesOf(year)) {
                 Long classId = (Long) c.get("classId");
+                if (onlyClass != null && !onlyClass.equals(classId)) continue;
                 int grade = (int) c.get("gradeLevel");
                 List<Map<String, Object>> rows = fees.invoiceRows(year, term, classId).stream()
                         .filter(r -> (long) r.get("bd") != 0 || (long) r.get("charged") != 0 || (long) r.get("received") != 0
@@ -145,7 +149,12 @@ public class FeeExcelService {
                 for (int i = 4; i < cInv; i++) sh.setColumnWidth(i, 13 * 256);
                 sh.setColumnWidth(cInv, 14 * 256); sh.setColumnWidth(cPaid, 15 * 256); sh.setColumnWidth(cBal, 15 * 256);
                 PrintSetup ps = sh.getPrintSetup();
-                ps.setLandscape(true); ps.setPaperSize(PrintSetup.A4_PAPERSIZE); ps.setFitWidth((short) 1); ps.setFitHeight((short) 0);
+                ps.setLandscape(true); ps.setPaperSize(PrintSetup.A4_PAPERSIZE); ps.setFitWidth((short) 1);
+                // Up to 30 learners: the whole class on one page. More: two pages split in the middle,
+                // so the TOTAL row always prints together with half the class, never alone.
+                int learners = rn - 2;
+                if (learners <= 30) ps.setFitHeight((short) 1);
+                else { ps.setFitHeight((short) 2); sh.setRowBreak(1 + (learners + 1) / 2); }
                 sh.setFitToPage(true);
                 sh.setMargin(Sheet.LeftMargin, 0.28); sh.setMargin(Sheet.RightMargin, 0.28);
                 sh.setMargin(Sheet.TopMargin, 0.33); sh.setMargin(Sheet.BottomMargin, 0.33);

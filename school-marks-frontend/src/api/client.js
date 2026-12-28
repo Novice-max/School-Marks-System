@@ -155,7 +155,7 @@ export const setSponsored      = (studentId, sponsored)  => api.put(`/fees/stude
 export const getInvoicePdf     = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/invoice.pdf`, { params: classId ? { classId } : {}, responseType: 'blob' });
 export const getPrintInvoices  = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/print-invoices`, { params: classId ? { classId } : {} });
 export const printInvoicesPdf  = (year, term, data)      => api.post(`/fees/terms/${year}/${term}/print-invoices.pdf`, data, { responseType: 'blob' });
-export const getInvoiceXlsx    = (year, term)            => api.get(`/fees/terms/${year}/${term}/invoice.xlsx`, { responseType: 'blob' });
+export const getInvoiceXlsx    = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/invoice.xlsx`, { params: classId ? { classId } : {}, responseType: 'blob' });
 export const importInvoice     = (year, term, file, apply, matches) => {
   const fd = new FormData();
   fd.append('file', file);

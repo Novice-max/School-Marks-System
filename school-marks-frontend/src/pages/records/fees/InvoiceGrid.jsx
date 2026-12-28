@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { getInvoice, setFeeCharge, copyPrevInvoice, setClassItem, setSponsored, getInvoicePdf } from '../../../api/client';
-import { ksh, INVOICE_ITEMS, deliver, errorText } from './feesUi';
+import { getInvoice, setFeeCharge, copyPrevInvoice, setClassItem, setSponsored } from '../../../api/client';
+import { ksh, INVOICE_ITEMS, errorText } from './feesUi';
 
 /**
  * One class's invoice for a term, like the manager's Excel. Item figures can be typed over;
@@ -50,12 +50,6 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
     finally { setBusy(false); }
   };
 
-  const print = async () => {
-    setBusy(true);
-    try { deliver((await getInvoicePdf(year, term, classId)).data, `Invoice ${className} Term ${term} ${year}.pdf`, 'application/pdf'); }
-    catch (e) { toast.error(await errorText(e, 'Could not make the PDF')); }
-    finally { setBusy(false); }
-  };
 
   // Every cell keeps the same size whether it is shown, hovered or being typed in, so nothing moves:
   // the edit box fills the cell's own text line and its frame is drawn outside it (box-shadow).
@@ -89,7 +83,6 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
               Set for whole class
             </button>
           </span>
-          <button style={{ ...s.btn, padding: '9px 16px', marginLeft: 'auto' }} disabled={busy} onClick={print}>🖨️ Print this class (PDF)</button>
         </div>
       )}
       {closed && <p style={{ color: t.textMuted }}>🔒 This term is closed — the invoice can't change.</p>}

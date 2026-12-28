@@ -134,9 +134,11 @@ public class FeeController {
     }
 
     @GetMapping("/terms/{year}/{term}/invoice.xlsx")
-    public org.springframework.http.ResponseEntity<byte[]> invoiceXlsx(@PathVariable String year, @PathVariable int term) throws Exception {
+    public org.springframework.http.ResponseEntity<byte[]> invoiceXlsx(@PathVariable String year, @PathVariable int term,
+                                                                       @RequestParam(required = false) Long classId) throws Exception {
         check(year, term);
-        return file(excel.export(year, term), "INVOICE TERM " + term + " " + year + ".xlsx",
+        String label = classId == null ? "" : " " + className(classId, year).toUpperCase(java.util.Locale.ENGLISH);
+        return file(excel.export(year, term, classId), "INVOICE TERM " + term + " " + year + label + ".xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     }
 
