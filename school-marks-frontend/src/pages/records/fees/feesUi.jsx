@@ -12,7 +12,7 @@ export const METHOD_NAME = Object.fromEntries(METHODS);
 
 export const ITEM_NAME = {
   REGISTRATION: 'Registration', TUITION: 'Tuition', TRANSPORT: 'Transport', LUNCH: 'Lunch',
-  SATURDAY_CLASSES: 'Saturday classes', PROJECT_TRIP: 'Project / trip', UNIFORM: 'Uniform', OTHER: 'Other',
+  SATURDAY_CLASSES: 'Saturday classes', PROJECT_TRIP: 'Project / trip', UNIFORM: 'Uniform', OTHER: 'Other', EXTRA: 'Extra',
 };
 
 export const YEARS = ['2026', '2027'];
@@ -40,7 +40,7 @@ export async function errorText(e, fallback) {
   } catch { return fallback; }
 }
 
+/** The fixed invoice items (one figure each). Everything else is an extra, in the Extras column. */
 export const INVOICE_ITEMS = [
-  ['REGISTRATION', 'Registration'], ['TUITION', 'Tuition'], ['TRANSPORT', 'Transport'], ['LUNCH', 'Lunch'],
-  ['SATURDAY_CLASSES', 'Sat. classes'], ['PROJECT_TRIP', 'Project / trip'], ['UNIFORM', 'Uniform'],
+  ['REGISTRATION', 'Registration'], ['TUITION', 'Tuition'], ['TRANSPORT', 'Transport'], ['LUNCH', 'Lunch'], ['UNIFORM', 'Uniform'],
 ];

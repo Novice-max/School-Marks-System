@@ -143,8 +143,27 @@ public class FeeService {
     // ════════════════════════ invoices ════════════════════════
 
     /** Items in the order the school's invoice Excel shows them */
-    public static final List<String> ITEMS = List.of("REGISTRATION", "TUITION", "TRANSPORT", "LUNCH",
-            "SATURDAY_CLASSES", "PROJECT_TRIP", "UNIFORM", "OTHER");
+    /** The fixed items, one figure each per learner and term. Everything else is an extra (item EXTRA + its name). */
+    public static final List<String> ITEMS = List.of("REGISTRATION", "TUITION", "TRANSPORT", "LUNCH", "UNIFORM");
+
+    /** How a charge line is named on screen and on paper: the extra's own name, or the item's. */
+    public static String chargeName(String item, String label) {
+        if ("EXTRA".equals(item)) return label == null || label.isBlank() ? "Extra" : label;
+        return switch (item) {
+            case "REGISTRATION" -> "Registration"; case "TUITION" -> "Tuition"; case "TRANSPORT" -> "Transport";
+            case "LUNCH" -> "Lunch"; case "UNIFORM" -> "Uniform"; case "SATURDAY_CLASSES" -> "Saturday classes";
+            case "PROJECT_TRIP" -> "Project / trip"; default -> "Other";
+        };
+    }
+
+    /** "  saturday   CLASSES " → "Saturday classes": one spelling per extra, so totals and Excel columns group. */
+    public static String tidyExtraName(String raw) {
+        String n = raw == null ? "" : raw.trim().replaceAll("\\s+", " ");
+        if (n.isEmpty()) return n;
+        boolean shouting = n.equals(n.toUpperCase(Locale.ROOT)) && n.chars().anyMatch(Character::isLetter);
+        if (shouting) n = n.toLowerCase(Locale.ROOT);
+        return Character.toUpperCase(n.charAt(0)) + n.substring(1);
+    }
 
     /** School years the fee books can be opened for (2026 is the first). */
     @Transactional(readOnly = true)
@@ -169,14 +188,23 @@ public class FeeService {
     public List<Map<String, Object>> invoiceRows(String year, int term, Long classId) {
         List<Map<String, Object>> rows = termRows(year, term, classId);
         Map<Long, Map<String, Long>> items = new HashMap<>();
-        jdbc.query("SELECT student_id, item, amount FROM fee_charges WHERE academic_year = ? AND term = ?", rs -> {
-            items.computeIfAbsent(rs.getLong(1), k -> new LinkedHashMap<>()).put(rs.getString(2), rs.getLong(3));
+        Map<Long, List<Map<String, Object>>> extras = new HashMap<>();
+        jdbc.query("SELECT student_id, item, label, amount FROM fee_charges WHERE academic_year = ? AND term = ? ORDER BY charge_id", rs -> {
+            if ("EXTRA".equals(rs.getString(2))) {
+                Map<String, Object> e = new LinkedHashMap<>();
+                e.put("name", chargeName("EXTRA", rs.getString(3)));
+                e.put("amount", rs.getLong(4));
+                extras.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>()).add(e);
+            } else items.computeIfAbsent(rs.getLong(1), k -> new LinkedHashMap<>()).merge(rs.getString(2), rs.getLong(4), Long::sum);
         }, year, term);
         Map<Long, Boolean> sponsored = new HashMap<>();
         jdbc.query("SELECT student_id, COALESCE(sponsored, false) FROM students", rs -> { sponsored.put(rs.getLong(1), rs.getBoolean(2)); });
         for (Map<String, Object> r : rows) {
             long id = (long) r.get("studentId");
             r.put("items", items.getOrDefault(id, Map.of()));
+            List<Map<String, Object>> ex = extras.getOrDefault(id, List.of());
+            r.put("extras", ex);
+            r.put("extrasTotal", ex.stream().mapToLong(e -> (long) e.get("amount")).sum());
             r.put("sponsored", sponsored.getOrDefault(id, false));
             r.put("invoiced", (long) r.get("bd") + (long) r.get("charged"));
         }
@@ -201,19 +229,70 @@ public class FeeService {
         catch (Exception e) { throw new IllegalArgumentException("Enter the amount in shillings"); }
         if (amount < 0) throw new IllegalArgumentException("The amount can't be negative");
         if (amount > 1_000_000) throw new IllegalArgumentException("Check the amount — over 1,000,000");
-        Long before = jdbc.query("SELECT amount FROM fee_charges WHERE student_id = ? AND academic_year = ? AND term = ? AND item = ?",
+        Long before = jdbc.query("SELECT amount FROM fee_charges WHERE student_id = ? AND academic_year = ? AND term = ? AND item = ? AND label = ''",
                 rs -> rs.next() ? rs.getLong(1) : null, sid, year, term, item);
         if (amount == 0) {
-            jdbc.update("DELETE FROM fee_charges WHERE student_id = ? AND academic_year = ? AND term = ? AND item = ?", sid, year, term, item);
+            jdbc.update("DELETE FROM fee_charges WHERE student_id = ? AND academic_year = ? AND term = ? AND item = ? AND label = ''", sid, year, term, item);
         } else {
             jdbc.update("""
-                    INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, now())
-                    ON CONFLICT (student_id, academic_year, term, item) DO UPDATE SET amount = EXCLUDED.amount, source = EXCLUDED.source""",
+                    INSERT INTO fee_charges (student_id, academic_year, term, item, label, amount, source, created_at)
+                    VALUES (?, ?, ?, ?, '', ?, ?, now())
+                    ON CONFLICT (student_id, academic_year, term, item, label) DO UPDATE SET amount = EXCLUDED.amount, source = EXCLUDED.source""",
                     sid, year, term, item, amount, "Typed by " + currentUser());
         }
         logChange(sid, "Invoice T" + term + " " + year + " " + item + ": " + (before == null ? 0 : before) + " → " + amount);
         return Map.of("studentId", sid, "item", item, "amount", amount);
+    }
+
+    /**
+     * Replaces one learner's extras for a term with the list given: [{name, amount}]. Names are tidied
+     * ("SWIMMING" → "Swimming"); the same name twice is refused; an empty list removes them all.
+     */
+    @Transactional
+    public List<Map<String, Object>> setExtras(Long sid, String year, int term, List<Map<String, Object>> list) {
+        if (sid == null || !studentRepository.existsById(sid)) throw new IllegalArgumentException("Choose the learner");
+        if (year == null || !year.matches("\\d{4}")) throw new IllegalArgumentException("School year must look like 2026");
+        if (term < 1 || term > 3) throw new IllegalArgumentException("Term must be 1, 2 or 3");
+        requireOpen(year, term);
+        LinkedHashMap<String, Long> clean = new LinkedHashMap<>();
+        for (Map<String, Object> e : list == null ? List.<Map<String, Object>>of() : list) {
+            String name = tidyExtraName(str(e.get("name")));
+            String a = str(e.get("amount"));
+            if (name.isEmpty() && (a == null || a.isBlank())) continue;
+            if (name.isEmpty()) throw new IllegalArgumentException("Give every extra a name");
+            if (name.length() > 40) throw new IllegalArgumentException("Keep the extra's name under 40 letters: " + name);
+            long amount;
+            try { amount = a == null ? 0 : Math.round(Double.parseDouble(a.replace(",", ""))); }
+            catch (Exception ex) { throw new IllegalArgumentException("Enter the amount for " + name + " in shillings"); }
+            if (amount <= 0) throw new IllegalArgumentException("Enter an amount above 0 for " + name);
+            if (amount > 1_000_000) throw new IllegalArgumentException("Check the amount for " + name + " — over 1,000,000");
+            String key = name.toLowerCase(Locale.ROOT);
+            if (clean.keySet().stream().anyMatch(k -> k.equalsIgnoreCase(key))) throw new IllegalArgumentException(name + " is listed twice");
+            clean.put(name, amount);
+        }
+        String before = jdbc.query("SELECT label, amount FROM fee_charges WHERE student_id = ? AND academic_year = ? AND term = ? AND item = 'EXTRA' ORDER BY charge_id",
+                rs -> { StringBuilder b = new StringBuilder(); while (rs.next()) b.append(b.length() > 0 ? ", " : "").append(rs.getString(1)).append(' ').append(rs.getLong(2)); return b.toString(); },
+                sid, year, term);
+        jdbc.update("DELETE FROM fee_charges WHERE student_id = ? AND academic_year = ? AND term = ? AND item = 'EXTRA'", sid, year, term);
+        String src = "Typed by " + currentUser();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map.Entry<String, Long> e : clean.entrySet()) {
+            jdbc.update("INSERT INTO fee_charges (student_id, academic_year, term, item, label, amount, source, created_at) VALUES (?, ?, ?, 'EXTRA', ?, ?, ?, now())",
+                    sid, year, term, e.getKey(), e.getValue(), src);
+            out.add(Map.of("name", e.getKey(), "amount", e.getValue()));
+        }
+        String after = out.stream().map(m -> m.get("name") + " " + m.get("amount")).reduce((x, y) -> x + ", " + y).orElse("");
+        logChange(sid, "Extras T" + term + " " + year + ": [" + (before == null ? "" : before) + "] → [" + after + "]");
+        return out;
+    }
+
+    /** Names of extras used in a term (whole school), most used first, for the suggestion chips. */
+    @Transactional(readOnly = true)
+    public List<String> extraNames(String year, int term) {
+        return jdbc.queryForList("""
+                SELECT label FROM fee_charges WHERE item = 'EXTRA' AND label <> ''
+                  AND (CAST(academic_year AS int) * 10 + term) BETWEEN ? AND ?
+                GROUP BY label ORDER BY count(*) DESC, label LIMIT 20""", String.class, key(year, term) - 10, key(year, term));
     }
 
     /**
@@ -226,8 +305,8 @@ public class FeeService {
         String py = term == 1 ? String.valueOf(Integer.parseInt(year) - 1) : year;
         int pt = term == 1 ? 3 : term - 1;
         int n = jdbc.update("""
-                INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at)
-                SELECT p.student_id, ?, ?, p.item, p.amount, ?, now()
+                INSERT INTO fee_charges (student_id, academic_year, term, item, label, amount, source, created_at)
+                SELECT p.student_id, ?, ?, p.item, p.label, p.amount, ?, now()
                 FROM fee_charges p
                 JOIN student_enrollments e ON e.student_id = p.student_id AND e.academic_year = ? AND e.class_id = ?
                 JOIN students s ON s.student_id = p.student_id
@@ -239,20 +318,35 @@ public class FeeService {
         return n;
     }
 
-    /** Gives every active, non-sponsored learner of the class the same amount for one item. */
+    /** Gives every active learner of the class the same amount for one item (sponsored learners skipped for fixed items, included for extras). */
     @Transactional
     public int setItemForClass(String year, int term, Long classId, String item, long amount) {
         requireOpen(year, term);
-        if (!ITEMS.contains(item)) throw new IllegalArgumentException("Unknown fee item");
+        String label = "";
+        if (item != null && item.startsWith("EXTRA:")) {
+            label = tidyExtraName(item.substring(6));
+            if (label.isEmpty()) throw new IllegalArgumentException("Type the extra's name");
+            if (label.length() > 40) throw new IllegalArgumentException("Keep the extra's name under 40 letters");
+            item = "EXTRA";
+        } else if (!ITEMS.contains(item)) throw new IllegalArgumentException("Unknown fee item");
         if (amount <= 0 || amount > 1_000_000) throw new IllegalArgumentException("Enter an amount between 1 and 1,000,000");
+        // Sponsors cover the fixed items; extras (swimming, trips…) are still paid by the family
+        String who = label.isEmpty() ? "s.status = 'ACTIVE' AND NOT COALESCE(s.sponsored, false)" : "s.status = 'ACTIVE'";
+        if (!label.isEmpty())   // the same extra typed with other capitals is replaced, not doubled
+            jdbc.update("""
+                    DELETE FROM fee_charges x USING student_enrollments e, students s
+                    WHERE x.student_id = e.student_id AND s.student_id = e.student_id AND e.academic_year = ? AND e.class_id = ?
+                      AND s.status = 'ACTIVE'
+                      AND x.academic_year = ? AND x.term = ? AND x.item = 'EXTRA' AND lower(x.label) = lower(?) AND x.label <> ?""",
+                    year, classId, year, term, label, label);
         int n = jdbc.update("""
-                INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at)
-                SELECT e.student_id, ?, ?, ?, ?, ?, now()
+                INSERT INTO fee_charges (student_id, academic_year, term, item, label, amount, source, created_at)
+                SELECT e.student_id, ?, ?, ?, ?, ?, ?, now()
                 FROM student_enrollments e JOIN students s ON s.student_id = e.student_id
-                WHERE e.academic_year = ? AND e.class_id = ? AND s.status = 'ACTIVE' AND NOT COALESCE(s.sponsored, false)
-                ON CONFLICT (student_id, academic_year, term, item) DO UPDATE SET amount = EXCLUDED.amount, source = EXCLUDED.source
-                """, year, term, item, amount, "Whole class, by " + currentUser(), year, classId);
-        logChange(null, "Invoice T" + term + " " + year + ": " + item + " = " + amount + " for " + n + " learners of class " + classId);
+                WHERE e.academic_year = ? AND e.class_id = ? AND""" + " " + who + """
+                ON CONFLICT (student_id, academic_year, term, item, label) DO UPDATE SET amount = EXCLUDED.amount, source = EXCLUDED.source
+                """, year, term, item, label, amount, "Whole class, by " + currentUser(), year, classId);
+        logChange(null, "Invoice T" + term + " " + year + ": " + chargeName(item, label) + " = " + amount + " for " + n + " learners of class " + classId);
         return n;
     }
 
@@ -317,11 +411,11 @@ public class FeeService {
         Map<Long, List<Map<String, Object>>> charges = new HashMap<>();
         Map<Long, List<Map<String, Object>>> receipts = new HashMap<>();
         jdbc.query("""
-                SELECT x.student_id, x.item, x.amount FROM fee_charges x
+                SELECT x.student_id, x.item, x.amount, x.label FROM fee_charges x
                 JOIN student_enrollments e ON e.student_id = x.student_id AND e.academic_year = x.academic_year AND e.class_id = ?
                 WHERE x.academic_year = ? AND x.term = ? ORDER BY x.charge_id""", rs -> {
             charges.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>())
-                    .add(Map.of("item", rs.getString(2), "amount", rs.getLong(3)));
+                    .add(Map.of("item", rs.getString(2), "amount", rs.getLong(3), "name", chargeName(rs.getString(2), rs.getString(4))));
         }, classId, year, term);
         jdbc.query("""
                 SELECT r.student_id, r.receipt_date, r.receipt_no, r.amount FROM fee_receipts r
@@ -360,9 +454,9 @@ public class FeeService {
             Map<String, Object> m = t.apply(key(rs.getString(1), rs.getInt(2)));
             m.put("opening", (long) m.get("opening") + rs.getLong(3));
         }, studentId);
-        jdbc.query("SELECT academic_year, term, item, amount FROM fee_charges WHERE student_id = ? ORDER BY charge_id", rs -> {
+        jdbc.query("SELECT academic_year, term, item, amount, label FROM fee_charges WHERE student_id = ? ORDER BY charge_id", rs -> {
             @SuppressWarnings("unchecked") var list = (List<Map<String, Object>>) t.apply(key(rs.getString(1), rs.getInt(2))).get("charges");
-            list.add(Map.of("item", rs.getString(3), "amount", rs.getLong(4)));
+            list.add(Map.of("item", rs.getString(3), "amount", rs.getLong(4), "name", chargeName(rs.getString(3), rs.getString(5))));
         }, studentId);
         jdbc.query("""
                 SELECT receipt_id, academic_year, term, receipt_no, receipt_date, amount, method, reference, entered_by
@@ -568,6 +662,8 @@ public class FeeService {
                 lines.put(k, v);
                 thisTerm += v;
             }
+            // Extras print as their own lines; the total is everything invoiced this term
+            thisTerm += (long) r.get("extrasTotal");
             long total = (long) r.get("bd") + thisTerm;
             r.put("lines", lines);
             r.put("thisTerm", thisTerm);

@@ -153,6 +153,8 @@ export const copyPrevInvoice   = (year, term, classId)   => api.post(`/fees/term
 export const setClassItem      = (year, term, classId, data) => api.post(`/fees/terms/${year}/${term}/class/${classId}/set-item`, data);
 export const setSponsored      = (studentId, sponsored)  => api.put(`/fees/students/${studentId}/sponsored`, { sponsored });
 export const getInvoicePdf     = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/invoice.pdf`, { params: classId ? { classId } : {}, responseType: 'blob' });
+export const setFeeExtras      = (studentId, data)      => api.put(`/fees/students/${studentId}/extras`, data);
+export const getExtraNames     = (year, term)            => api.get(`/fees/terms/${year}/${term}/extra-names`);
 export const getPrintInvoices  = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/print-invoices`, { params: classId ? { classId } : {} });
 export const printInvoicesPdf  = (year, term, data)      => api.post(`/fees/terms/${year}/${term}/print-invoices.pdf`, data, { responseType: 'blob' });
 export const getInvoiceXlsx    = (year, term, classId)   => api.get(`/fees/terms/${year}/${term}/invoice.xlsx`, { params: classId ? { classId } : {}, responseType: 'blob' });

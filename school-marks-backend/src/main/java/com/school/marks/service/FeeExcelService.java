@@ -39,16 +39,40 @@ public class FeeExcelService {
     private final FeeService fees;
     private final JdbcTemplate jdbc;
 
-    /** Heading in the file → our item. Anything else is ignored. */
+    /**
+     * Heading in the file → our item. "X:name" is an extra. Any other money column between the name
+     * and AMOUNT INVOICE is read as an extra under its own heading (e.g. SWIMMING).
+     */
     private static final Map<String, String> HEADINGS = Map.ofEntries(
             Map.entry("REGISTRATION", "REGISTRATION"), Map.entry("TUITION", "TUITION"),
             Map.entry("TRANSPORT", "TRANSPORT"), Map.entry("LUNCH", "LUNCH"),
-            Map.entry("SATURDAY CLASSES", "SATURDAY_CLASSES"), Map.entry("SATURDAY CLASS", "SATURDAY_CLASSES"),
-            Map.entry("PROJECT/TRIP", "PROJECT_TRIP"), Map.entry("PROJECTS", "PROJECT_TRIP"), Map.entry("PROJECT", "PROJECT_TRIP"),
-            Map.entry("TRIP", "PROJECT_TRIP"), Map.entry("UNIFORM", "UNIFORM"), Map.entry("UNIFORMS", "UNIFORM"));
+            Map.entry("SATURDAY CLASSES", "X:Saturday classes"), Map.entry("SATURDAY CLASS", "X:Saturday classes"),
+            Map.entry("PROJECT/TRIP", "X:Project / trip"), Map.entry("PROJECT / TRIP", "X:Project / trip"),
+            Map.entry("PROJECTS", "X:Project / trip"), Map.entry("PROJECT", "X:Project / trip"),
+            Map.entry("TRIP", "X:Project / trip"), Map.entry("UNIFORM", "UNIFORM"), Map.entry("UNIFORMS", "UNIFORM"));
+    /** Not money columns, never read as extras */
+    private static final Set<String> NOT_EXTRA = Set.of("NO", "NO.", "ADM", "BBF", "B.B.F", "AMOUNT PAID", "PAID", "BALANCE DUE",
+            "BALANCE", "OVERPAYMENT", "AMOUNT INVOICE", "AMOUNT INVOICED", "INVOICED", "TOTAL");
     private static final Map<String, String> HEADING_NAME = Map.of(
-            "REGISTRATION", "REGISTRATION", "TUITION", "TUITION", "TRANSPORT", "TRANSPORT", "LUNCH", "LUNCH",
-            "SATURDAY_CLASSES", "SATURDAY CLASSES", "PROJECT_TRIP", "PROJECT/TRIP", "UNIFORM", "UNIFORM", "OTHER", "OTHER");
+            "REGISTRATION", "REGISTRATION", "TUITION", "TUITION", "TRANSPORT", "TRANSPORT", "LUNCH", "LUNCH", "UNIFORM", "UNIFORM");
+
+    /** Column heading for a column key: a fixed item, or an extra ("X:Swimming" → SWIMMING). */
+    static String heading(String key) {
+        return key.startsWith("X:") ? key.substring(2).toUpperCase(Locale.ROOT) : HEADING_NAME.getOrDefault(key, key);
+    }
+
+    /** A learner's figures by column key: fixed items, and each extra as "X:Name" (same name, any capitals, added together). */
+    @SuppressWarnings("unchecked")
+    static Map<String, Long> figures(Map<String, Object> r, Map<String, String> spelling) {
+        Map<String, Long> m = new LinkedHashMap<>((Map<String, Long>) r.get("items"));
+        for (Map<String, Object> e : (List<Map<String, Object>>) r.getOrDefault("extras", List.of())) {
+            String name = e.get("name").toString();
+            String key = "X:" + spelling.computeIfAbsent(name.toLowerCase(Locale.ROOT), k -> name);
+            m.merge(key, (Long) e.get("amount"), Long::sum);
+        }
+        return m;
+    }
+
 
     public static String termTitleOf(int term, String year) { return termTitle(term, year); }
 
@@ -90,6 +114,8 @@ public class FeeExcelService {
                 PackagePart img = wb.getPackage().createPart(wmPart, "image/png");
                 try (OutputStream o = img.getOutputStream()) { o.write(watermark); }
             }
+            Map<String, String> spelling = new HashMap<>();
+            List<String> extrasAll = null;   // every sheet lists only the extras its own class uses
             for (Map<String, Object> c : fees.classesOf(year)) {
                 Long classId = (Long) c.get("classId");
                 if (onlyClass != null && !onlyClass.equals(classId)) continue;
@@ -98,7 +124,7 @@ public class FeeExcelService {
                         .filter(r -> (long) r.get("bd") != 0 || (long) r.get("charged") != 0 || (long) r.get("received") != 0
                                 || "ACTIVE".equals(r.get("status")))
                         .toList();
-                List<String> items = itemsUsed(rows, grade);
+                List<String> items = itemsUsed(rows, extrasAll, spelling);
                 XSSFSheet sh = wb.createSheet(uniqueName(wb, sheetName(grade)));
                 int nItems = items.size();
                 int cInv = 4 + nItems, cPaid = cInv + 1, cBal = cInv + 2;
@@ -112,7 +138,7 @@ public class FeeExcelService {
                 Row r1 = sh.createRow(1); r1.setHeightInPoints(144);
                 cell(r1, 0, "NO", sHead); cell(r1, 1, "ADM", sHead); cell(r1, 2, "PUPIL'S NAME", sHead);
                 cell(r1, 3, "BBF", sHeadUp);
-                for (int i = 0; i < nItems; i++) cell(r1, 4 + i, HEADING_NAME.get(items.get(i)), sHeadUp);
+                for (int i = 0; i < nItems; i++) cell(r1, 4 + i, heading(items.get(i)), sHeadUp);
                 cell(r1, cInv, "AMOUNT INVOICE", sHeadUp); cell(r1, cPaid, "AMOUNT PAID", sHeadUp); cell(r1, cBal, "BALANCE DUE", sHeadUp);
 
                 int rn = 2;
@@ -124,7 +150,7 @@ public class FeeExcelService {
                     cell(row, 2, name, sText);
                     long bd = (long) r.get("bd");
                     if (bd != 0) cell(row, 3, bd, sNum); else row.createCell(3).setCellStyle(sNum);
-                    @SuppressWarnings("unchecked") Map<String, Long> it = (Map<String, Long>) r.get("items");
+                    Map<String, Long> it = figures(r, spelling);
                     for (int i = 0; i < nItems; i++) {
                         Long v = it.get(items.get(i));
                         if (v != null && v != 0) cell(row, 4 + i, v, sNum); else row.createCell(4 + i).setCellStyle(sNum);
@@ -173,6 +199,8 @@ public class FeeExcelService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> sheets(String year, int term, Long onlyClass) {
         List<Map<String, Object>> out = new ArrayList<>();
+        Map<String, String> spelling = new HashMap<>();
+        List<String> extrasAll = null;   // every sheet lists only the extras its own class uses
         for (Map<String, Object> c : fees.classesOf(year)) {
             Long classId = (Long) c.get("classId");
             if (onlyClass != null && !onlyClass.equals(classId)) continue;
@@ -181,10 +209,10 @@ public class FeeExcelService {
                     .filter(r -> (long) r.get("bd") != 0 || (long) r.get("charged") != 0 || (long) r.get("received") != 0
                             || "ACTIVE".equals(r.get("status")))
                     .toList();
-            List<String> items = itemsUsed(rows, grade);
+            List<String> items = itemsUsed(rows, extrasAll, spelling);
             List<Map<String, Object>> lines = new ArrayList<>();
             for (Map<String, Object> r : rows) {
-                @SuppressWarnings("unchecked") Map<String, Long> it = (Map<String, Long>) r.get("items");
+                Map<String, Long> it = figures(r, spelling);
                 long[] v = new long[items.size() + 4];
                 v[0] = (long) r.get("bd");
                 for (int i = 0; i < items.size(); i++) v[1 + i] = it.getOrDefault(items.get(i), 0L);
@@ -198,26 +226,26 @@ public class FeeExcelService {
             }
             Map<String, Object> sh = new LinkedHashMap<>();
             sh.put("sheet", sheetName(grade));
-            sh.put("headings", items.stream().map(HEADING_NAME::get).toList());
+            sh.put("headings", items.stream().map(FeeExcelService::heading).toList());
             sh.put("rows", lines);
             out.add(sh);
         }
         return out;
     }
 
-    /** Columns to show: the class's items in the school's order (Saturday classes from Grade 5, as in the file). */
-    private static List<String> itemsUsed(List<Map<String, Object>> rows, int grade) {
-        Set<String> used = new HashSet<>();
-        for (Map<String, Object> r : rows) {
-            @SuppressWarnings("unchecked") Map<String, Long> it = (Map<String, Long>) r.get("items");
-            it.forEach((k, v) -> { if (v != null && v != 0) used.add(k); });
-        }
-        List<String> out = new ArrayList<>();
-        for (String i : FeeService.ITEMS) {
-            boolean standard = i.equals("REGISTRATION") || i.equals("TUITION") || i.equals("TRANSPORT") || i.equals("LUNCH")
-                    || i.equals("UNIFORM") || (i.equals("SATURDAY_CLASSES") && grade >= 5);
-            if (standard || used.contains(i)) out.add(i);
-        }
+    /**
+     * Columns, in the school's order: Registration, Tuition, Transport, Lunch, then the extras, then Uniform.
+     * Extras: only the ones this class uses (most used first), on single-class and whole-school exports alike.
+     */
+    private static List<String> itemsUsed(List<Map<String, Object>> rows, List<String> extrasAll, Map<String, String> spelling) {
+        LinkedHashMap<String, Long> used = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) figures(r, spelling).forEach((k, v) -> { if (v != null && v != 0) used.merge(k, 1L, Long::sum); });
+        List<String> extras = extrasAll != null ? extrasAll
+                : used.entrySet().stream().filter(e -> e.getKey().startsWith("X:"))
+                    .sorted((a, b) -> Long.compare(b.getValue(), a.getValue())).map(Map.Entry::getKey).toList();
+        List<String> out = new ArrayList<>(List.of("REGISTRATION", "TUITION", "TRANSPORT", "LUNCH"));
+        out.addAll(extras);
+        out.add("UNIFORM");
         return out;
     }
 
@@ -425,9 +453,11 @@ public class FeeExcelService {
                 long sid = e.getKey(); Line l = e.getValue();
                 jdbc.update("DELETE FROM fee_charges WHERE student_id = ? AND academic_year = ? AND term = ?", sid, year, term);
                 for (Map.Entry<String, Long> it : l.items().entrySet())
-                    if (it.getValue() != 0)
-                        jdbc.update("INSERT INTO fee_charges (student_id, academic_year, term, item, amount, source, created_at) VALUES (?, ?, ?, ?, ?, ?, now())",
-                                sid, year, term, it.getKey(), it.getValue(), src);
+                    if (it.getValue() != 0) {
+                        boolean extra = it.getKey().startsWith("X:");
+                        jdbc.update("INSERT INTO fee_charges (student_id, academic_year, term, item, label, amount, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, now())",
+                                sid, year, term, extra ? "EXTRA" : it.getKey(), extra ? it.getKey().substring(2) : "", it.getValue(), src);
+                    }
                 jdbc.update("DELETE FROM fee_excel_figures WHERE student_id = ? AND academic_year = ? AND term = ?", sid, year, term);
                 jdbc.update("INSERT INTO fee_excel_figures (student_id, academic_year, term, bbf, invoiced, paid, balance, excel_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         sid, year, term, l.bbf(), l.invoiced(), l.paid(), l.balance(),
@@ -464,9 +494,13 @@ public class FeeExcelService {
             }
             if (cAdm != null && cName != null) {
                 head = r;
+                Map<Integer, String> unknown = new HashMap<>();
                 for (Cell c : row) {
                     String t = text(c, ev).toUpperCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
                     int i = c.getColumnIndex();
+                    if (!t.isEmpty() && !HEADINGS.containsKey(t) && !NOT_EXTRA.contains(t) && !t.contains("NAME")
+                            && !t.startsWith("B.B.F") && !t.startsWith("BAL B/F") && !t.startsWith("AMOUNT") && !t.startsWith("BALANCE")
+                            && !t.startsWith("OVERPAYMENT") && !t.startsWith("ADM")) unknown.put(i, t);
                     if (HEADINGS.containsKey(t)) cols.put(i, HEADINGS.get(t));
                     else if (t.equals("BBF") || t.startsWith("B.B.F") || t.startsWith("BAL B/F")) cBbf = i;
                     else if (t.startsWith("AMOUNT INVOICE") || t.equals("INVOICED")) cInv = i;
@@ -474,6 +508,11 @@ public class FeeExcelService {
                     else if (t.startsWith("BALANCE")) cBal = i;
                     else if (t.startsWith("OVERPAYMENT")) cOver = i;
                 }
+                // Any other heading between the name and AMOUNT INVOICE is an extra (SWIMMING, MUSIC, ...)
+                int from = Math.max(cName, cBbf == null ? cName : cBbf);
+                Integer to = cInv;
+                for (Map.Entry<Integer, String> u : unknown.entrySet())
+                    if (u.getKey() > from && (to == null || u.getKey() < to)) cols.put(u.getKey(), "X:" + FeeService.tidyExtraName(u.getValue()));
             } else { cAdm = null; cName = null; }
         }
         if (head < 0) { skipped.add("Sheet " + sh.getSheetName() + ": no ADM / PUPIL'S NAME headings — skipped"); return; }

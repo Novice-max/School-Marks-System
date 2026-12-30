@@ -53,6 +53,7 @@ class RecordsIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired org.springframework.transaction.PlatformTransactionManager txManager;
     @Autowired JwtUtil jwt;
     @Autowired PasswordEncoder encoder;
     @Autowired UserRepository userRepo;
@@ -496,14 +497,14 @@ class RecordsIntegrationTest {
         Long g4id = g4.getClassId();
         Long mary = existing.getStudentId();
         call(put("/api/fees/charges").content("{\"studentId\":" + mary + ",\"academicYear\":\"2027\",\"term\":1,\"item\":\"TUITION\",\"amount\":\"20000\"}"), secretary).andExpect(status().isOk());
-        call(put("/api/fees/charges").content("{\"studentId\":" + mary + ",\"academicYear\":\"2027\",\"term\":1,\"item\":\"SATURDAY_CLASSES\",\"amount\":\"3000\"}"), secretary).andExpect(status().isOk());
+        call(put("/api/fees/students/" + mary + "/extras").content("{\"academicYear\":\"2027\",\"term\":1,\"extras\":[{\"name\":\"Saturday classes\",\"amount\":\"3000\"}]}"), secretary).andExpect(status().isOk());
         jdbc.update("INSERT INTO fee_opening_balances (student_id, academic_year, term, amount, source) VALUES (?, '2027', 1, -1500, 'test')", mary);
 
         JsonNode list = body(call(get("/api/fees/terms/2027/1/print-invoices").param("classId", g4id.toString()), secretary));
         JsonNode row = null;
         for (JsonNode x : list) if (x.get("studentId").asLong() == mary) row = x;
-        assertEquals(20000, row.get("thisTerm").asLong());          // Saturday classes are not on the printed invoice
-        assertEquals(18500, row.get("total").asLong());             // 1,500 overpayment taken off
+        assertEquals(23000, row.get("thisTerm").asLong());          // extras are invoiced and printed too
+        assertEquals(21500, row.get("total").asLong());             // 1,500 overpayment taken off
         assertTrue(row.get("invoiceNo").isNull());
 
         // First print gives number 1 and the date; a reprint keeps both
@@ -524,6 +525,99 @@ class RecordsIntegrationTest {
         assertEquals(1, jdbc.queryForObject("SELECT invoice_no FROM fee_invoices WHERE student_id = ? AND term = 2", Integer.class, mary));
         call(post("/api/fees/terms/2027/3/print-invoices.pdf").content("{\"studentIds\":[999999]}"), secretary).andExpect(status().isBadRequest());
         call(get("/api/fees/terms/2027/1/print-invoices"), teacher).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void extrasAreNamedLinesInTheTotalsThePrintAndTheExcel() throws Exception {
+        Long mary = existing.getStudentId();
+        Long g4id = g4.getClassId();
+        call(put("/api/fees/charges").content("{\"studentId\":" + mary + ",\"academicYear\":\"2027\",\"term\":1,\"item\":\"TUITION\",\"amount\":\"20000\"}"), secretary).andExpect(status().isOk());
+        // Old-style Saturday line (as already in the books) is turned into an extra by the start-up upgrade, amount untouched
+        jdbc.update("ALTER TABLE fee_charges DROP CONSTRAINT IF EXISTS fee_charges_item_check");
+        jdbc.update("INSERT INTO fee_charges (student_id, academic_year, term, item, label, amount, source) VALUES (?, '2027', 1, 'SATURDAY_CLASSES', '', 3000, 'old')", mary);
+        new com.school.marks.config.FeeChargeUpgrade(jdbc, new org.springframework.transaction.support.TransactionTemplate(txManager)).run(null);
+        assertEquals("Saturday classes", jdbc.queryForObject("SELECT label FROM fee_charges WHERE student_id = ? AND item = 'EXTRA'", String.class, mary));
+
+        // Two more extras, names tidied; the same name twice is refused
+        call(put("/api/fees/students/" + mary + "/extras").content("{\"academicYear\":\"2027\",\"term\":1,\"extras\":[{\"name\":\"Saturday classes\",\"amount\":\"3000\"},{\"name\":\"SWIMMING\",\"amount\":\"7,000\"},{\"name\":\"  barley \",\"amount\":\"2500\"}]}"), secretary)
+                .andExpect(status().isOk());
+        call(put("/api/fees/students/" + mary + "/extras").content("{\"academicYear\":\"2027\",\"term\":1,\"extras\":[{\"name\":\"Swimming\",\"amount\":\"1\"},{\"name\":\"swimming\",\"amount\":\"2\"}]}"), secretary)
+                .andExpect(status().isBadRequest());
+
+        JsonNode inv = body(call(get("/api/fees/terms/2027/1/class/" + g4id + "/invoice"), secretary));
+        JsonNode row = null;
+        for (JsonNode x : inv) if (x.get("studentId").asLong() == mary) row = x;
+        assertEquals(12500, row.get("extrasTotal").asLong());
+        assertEquals(3, row.get("extras").size());
+        assertEquals("Swimming", row.get("extras").get(1).get("name").asText());
+        assertEquals(32500, row.get("charged").asLong());            // 20,000 tuition + 12,500 extras
+        assertEquals(32500, row.get("invoiced").asLong());
+
+        // Next term's BBF carries every shilling invoiced, extras included
+        JsonNode t2 = body(call(get("/api/fees/terms/2027/2/class/" + g4id + "/invoice"), secretary));
+        for (JsonNode x : t2) if (x.get("studentId").asLong() == mary) assertEquals(32500, x.get("bd").asLong());
+
+        // Printed invoice total and lines
+        JsonNode pr = body(call(get("/api/fees/terms/2027/1/print-invoices").param("classId", g4id.toString()), secretary));
+        for (JsonNode x : pr) if (x.get("studentId").asLong() == mary) { assertEquals(32500, x.get("total").asLong()); assertEquals(3, x.get("extras").size()); }
+        byte[] pdf = call(post("/api/fees/terms/2027/1/print-invoices.pdf").content("{\"studentIds\":[" + mary + "]}"), secretary)
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        java.nio.file.Files.write(java.nio.file.Path.of("/tmp/test-extras-invoice.pdf"), pdf);
+
+        // Excel: one column per extra; its SUM matches
+        byte[] xlsx = call(get("/api/fees/terms/2027/1/invoice.xlsx").param("classId", g4id.toString()), secretary)
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(xlsx))) {
+            var sh = wb.getSheetAt(0);
+            List<String> heads = new java.util.ArrayList<>();
+            for (var c : sh.getRow(1)) heads.add(c.getStringCellValue());
+            assertTrue(heads.contains("SWIMMING") && heads.contains("BARLEY") && heads.contains("SATURDAY CLASSES"), heads.toString());
+            assertTrue(heads.indexOf("SWIMMING") < heads.indexOf("UNIFORM"));
+            var ev = wb.getCreationHelper().createFormulaEvaluator();
+            int cInv = heads.indexOf("AMOUNT INVOICE");
+            double found = -1;
+            for (int r = 2; r <= sh.getLastRowNum(); r++) {
+                var rw = sh.getRow(r);
+                if (rw != null && rw.getCell(2) != null && rw.getCell(2).getStringCellValue().startsWith("MARY")) found = ev.evaluate(rw.getCell(cInv)).getNumberValue();
+            }
+            assertEquals(32500d, found);
+            java.nio.file.Files.write(java.nio.file.Path.of("/tmp/test-extras.xlsx"), xlsx);
+        }
+
+        // Whole-school Excel: each sheet lists only the extras its own class uses
+        byte[] all = call(get("/api/fees/terms/2027/1/invoice.xlsx"), secretary)
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(all))) {
+            int withMary = 0;
+            for (var sh : wb) {
+                List<String> heads = new java.util.ArrayList<>();
+                for (var c : sh.getRow(1)) heads.add(c.getStringCellValue());
+                boolean mine = false;
+                for (int r = 2; r <= sh.getLastRowNum(); r++) {
+                    var rw = sh.getRow(r);
+                    if (rw != null && rw.getCell(2) != null && rw.getCell(2).getStringCellValue().startsWith("MARY")) mine = true;
+                }
+                if (mine) withMary++;
+                assertEquals(mine, heads.contains("SWIMMING"), sh.getSheetName() + " " + heads);
+            }
+            assertEquals(1, withMary);
+        }
+
+        // "Set for whole class": sponsored learners skip fixed items but still get extras
+        call(put("/api/fees/students/" + mary + "/sponsored").content("{\"sponsored\":true}"), secretary).andExpect(status().isOk());
+        long tuitionBefore = jdbc.queryForObject("SELECT COALESCE(sum(amount),0) FROM fee_charges WHERE student_id = ? AND academic_year = '2027' AND term = 1 AND item = 'TUITION'", Long.class, mary);
+        call(post("/api/fees/terms/2027/1/class/" + g4id + "/set-item").content("{\"item\":\"TUITION\",\"amount\":\"99000\"}"), secretary).andExpect(status().isOk());
+        assertEquals(tuitionBefore, jdbc.queryForObject("SELECT COALESCE(sum(amount),0) FROM fee_charges WHERE student_id = ? AND academic_year = '2027' AND term = 1 AND item = 'TUITION'", Long.class, mary));
+        // ...and the same extra name in other capitals is replaced, not doubled
+        call(post("/api/fees/terms/2027/1/class/" + g4id + "/set-item").content("{\"item\":\"EXTRA:swimming\",\"amount\":\"8000\"}"), secretary).andExpect(status().isOk());
+        call(put("/api/fees/students/" + mary + "/sponsored").content("{\"sponsored\":false}"), secretary).andExpect(status().isOk());
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM fee_charges WHERE student_id = ? AND lower(label) = 'swimming'", Long.class, mary));
+        assertEquals(33500L, jdbc.queryForObject("SELECT sum(amount) FROM fee_charges WHERE student_id = ? AND academic_year = '2027' AND term = 1", Long.class, mary));
+
+        // Removing all extras
+        call(put("/api/fees/students/" + mary + "/extras").content("{\"academicYear\":\"2027\",\"term\":1,\"extras\":[]}"), secretary).andExpect(status().isOk());
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM fee_charges WHERE student_id = ? AND item = 'EXTRA'", Long.class, mary));
+        call(put("/api/fees/students/" + mary + "/extras").content("{\"academicYear\":\"2027\",\"term\":1,\"extras\":[]}"), teacher).andExpect(status().isForbidden());
     }
 
     // ── transfer letter ──

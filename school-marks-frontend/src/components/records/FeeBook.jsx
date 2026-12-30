@@ -34,7 +34,7 @@ export default function FeeBook({ studentId, s, t }) {
               <thead><tr><th style={{ ...cell, textAlign: 'left', color: t.textMuted }}>Dr · charged</th><th style={{ ...right, color: t.textMuted }}>KSh</th></tr></thead>
               <tbody>
                 <tr><td style={cell}>BBF (balance brought forward)</td><td style={right}>{bal(tm.bd)}</td></tr>
-                {tm.charges.map(c => <tr key={c.item}><td style={cell}>{ITEM_NAME[c.item] || c.item}</td><td style={right}>{ksh(c.amount)}</td></tr>)}
+                {tm.charges.map((c, k) => <tr key={k}><td style={cell}>{c.name || ITEM_NAME[c.item] || c.item}</td><td style={right}>{ksh(c.amount)}</td></tr>)}
                 <tr><td style={{ ...cell, fontWeight: 700 }}>Charged this term</td><td style={{ ...right, fontWeight: 700 }}>{ksh(tm.charged)}</td></tr>
               </tbody>
             </table>

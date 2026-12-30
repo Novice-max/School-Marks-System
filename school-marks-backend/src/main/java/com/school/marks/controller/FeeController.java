@@ -65,6 +65,23 @@ public class FeeController {
     @PutMapping("/charges")
     public Map<String, Object> setCharge(@RequestBody Map<String, Object> body) { return fees.setCharge(body); }
 
+    /** Replaces one learner's extras for a term. Body: {academicYear, term, extras: [{name, amount}]} */
+    @PutMapping("/students/{id}/extras")
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> setExtras(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        String year = String.valueOf(body.get("academicYear"));
+        int term;
+        try { term = Integer.parseInt(String.valueOf(body.get("term"))); } catch (Exception e) { throw new IllegalArgumentException("Term must be 1, 2 or 3"); }
+        Object list = body.get("extras");
+        return fees.setExtras(id, year, term, list instanceof List<?> l ? (List<Map<String, Object>>) l : List.of());
+    }
+
+    @GetMapping("/terms/{year}/{term}/extra-names")
+    public List<String> extraNames(@PathVariable String year, @PathVariable int term) {
+        check(year, term);
+        return fees.extraNames(year, term);
+    }
+
     @PostMapping("/terms/{year}/{term}/class/{classId}/copy-previous")
     public Map<String, Object> copyPrevious(@PathVariable String year, @PathVariable int term, @PathVariable Long classId) {
         check(year, term);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { getInvoice, setFeeCharge, copyPrevInvoice, setClassItem, setSponsored } from '../../../api/client';
+import { getInvoice, setFeeCharge, copyPrevInvoice, setClassItem, setSponsored, getExtraNames } from '../../../api/client';
+import ExtrasBox from './ExtrasBox';
 import { ksh, INVOICE_ITEMS, errorText } from './feesUi';
 
 /**
@@ -15,16 +16,21 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
   const [bulk, setBulk] = useState({ item: 'TUITION', amount: '' });
   const [busy, setBusy] = useState(false);
   const [hover, setHover] = useState(null);
+  const [extrasFor, setExtrasFor] = useState(null);   // { row, anchor }
+  const [names, setNames] = useState([]);            // extras used this term, for suggestions
+  const [newExtra, setNewExtra] = useState('');
 
   const load = useCallback(() => getInvoice(year, term, classId).then(r => setRows(r.data))
     .catch(async e => toast.error(await errorText(e, 'Could not load the invoice'))), [year, term, classId]);
   useEffect(() => { setRows(null); load(); }, [load]);
+  const loadNames = useCallback(() => getExtraNames(year, term).then(r => setNames(r.data)).catch(() => {}), [year, term]);
+  useEffect(() => { loadNames(); }, [loadNames]);
 
-  // Columns: the standard ones, plus any other item someone in the class has
-  const shown = INVOICE_ITEMS.filter(([k]) => ['REGISTRATION', 'TUITION', 'TRANSPORT', 'LUNCH', 'UNIFORM'].includes(k)
-    || (rows || []).some(r => r.items[k]) || (k === 'SATURDAY_CLASSES' && rows?.[0]?.gradeLevel >= 5));
+  // Columns: the fixed items; every extra is added up in the one Extras column
+  const shown = INVOICE_ITEMS;
 
-  const total = (r) => r.bd + Object.values(r.items).reduce((a, b) => a + (b || 0), 0);
+  // Amount invoiced = BBF + fixed items + all extras
+  const total = (r) => r.bd + Object.values(r.items).reduce((a, b) => a + (b || 0), 0) + (r.extrasTotal || 0);
 
   const save = async (r, item) => {
     const key = `${r.studentId}:${item}`;
@@ -75,11 +81,20 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
           <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', border: `1px solid ${t.border}`, borderRadius: 10, padding: '4px 6px' }}>
             <select style={{ ...s.select, padding: '6px 8px', minWidth: 0 }} value={bulk.item} onChange={e => setBulk({ ...bulk, item: e.target.value })}>
               {INVOICE_ITEMS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+              <optgroup label="Extras">
+                {names.map(n => <option key={n} value={`EXTRA:${n}`}>Extra: {n}</option>)}
+                <option value="EXTRA:">Extra: new name…</option>
+              </optgroup>
             </select>
+            {bulk.item === 'EXTRA:' && (
+              <input style={{ ...s.input, width: 150, padding: '6px 8px' }} placeholder="Name of extra" maxLength={40}
+                     value={newExtra} onChange={e => setNewExtra(e.target.value)} />
+            )}
             <input style={{ ...s.input, width: 100, padding: '6px 8px' }} placeholder="Amount" inputMode="numeric" value={bulk.amount}
                    onChange={e => setBulk({ ...bulk, amount: e.target.value })} />
-            <button style={{ ...s.btn, padding: '7px 12px' }} disabled={busy || !bulk.amount}
-                    onClick={() => run(() => setClassItem(year, term, classId, bulk), d => `Set for ${d.learners} learners (sponsored and left learners skipped)`)}>
+            <button style={{ ...s.btn, padding: '7px 12px' }} disabled={busy || !bulk.amount || (bulk.item === 'EXTRA:' && !newExtra.trim())}
+                    onClick={() => run(() => setClassItem(year, term, classId, bulk.item === 'EXTRA:' ? { ...bulk, item: `EXTRA:${newExtra.trim()}` } : bulk),
+                                       d => { loadNames(); return bulk.item.startsWith('EXTRA:') ? `Set for ${d.learners} learners, sponsored included (left learners skipped)` : `Set for ${d.learners} learners (sponsored and left learners skipped)`; })}>
               Set for whole class
             </button>
           </span>
@@ -93,11 +108,12 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
             <thead><tr>
               <th style={s.th}>#</th><th style={s.th}>Adm</th><th style={s.th}>Name</th><th style={thr}>BBF</th>
               {shown.map(([k, n]) => <th key={k} style={thr}>{n}</th>)}
+              <th style={thr}>Extras</th>
               <th style={thr}>Amount invoiced</th><th style={thr}>Amount paid</th><th style={thr}>Balance due</th>
             </tr></thead>
             <tbody>
-              {!rows ? <tr><td colSpan={7 + shown.length} style={s.empty}>Loading…</td></tr>
-                : rows.length === 0 ? <tr><td colSpan={7 + shown.length} style={s.empty}>No learners in this class.</td></tr>
+              {!rows ? <tr><td colSpan={8 + shown.length} style={s.empty}>Loading…</td></tr>
+                : rows.length === 0 ? <tr><td colSpan={8 + shown.length} style={s.empty}>No learners in this class.</td></tr>
                 : rows.map((r, i) => {
                   const inv = total(r), bal = inv - r.received;
                   return (
@@ -132,6 +148,14 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
                           </td>
                         );
                       })}
+                      <td style={{ ...num, cursor: closed ? 'default' : 'pointer', minWidth: 96, width: 96 }}
+                          title={(r.extras || []).map(e => `${e.name}: ${ksh(e.amount)}`).join('\n') || (closed ? '' : 'Add an extra')}
+                          onClick={e => { if (!closed) setExtrasFor({ row: r, anchor: e.currentTarget.getBoundingClientRect() }); }}>
+                        {r.extrasTotal
+                          ? <><span style={{ borderBottom: `1px dashed ${t.accent}` }}>{ksh(r.extrasTotal)}</span>
+                              <sup style={{ color: t.textMuted, fontSize: 10, marginLeft: 3 }}>{r.extras.length}</sup></>
+                          : <span style={{ color: t.textFaint }}>{closed ? '–' : '+'}</span>}
+                      </td>
                       <td style={{ ...auto, fontWeight: 800 }}>{ksh(inv)}</td>
                       <td style={auto}>{ksh(r.received)}</td>
                       <td style={{ ...auto, fontWeight: 800, color: bal > 0 ? t.warningText : t.successText }}>{bal < 0 ? `Cr ${ksh(-bal)}` : ksh(bal)}</td>
@@ -143,6 +167,7 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
                   <td colSpan={3} style={{ ...s.td, fontWeight: 800 }}>TOTAL</td>
                   <td style={{ ...num, fontWeight: 800 }}>{ksh(tot(r => r.bd))}</td>
                   {shown.map(([k]) => <td key={k} style={{ ...num, fontWeight: 800 }}>{ksh(tot(r => r.items[k] || 0))}</td>)}
+                  <td style={{ ...num, fontWeight: 800 }}>{ksh(tot(r => r.extrasTotal || 0))}</td>
                   <td style={{ ...num, fontWeight: 800 }}>{ksh(tot(total))}</td>
                   <td style={{ ...num, fontWeight: 800 }}>{ksh(tot(r => r.received))}</td>
                   <td style={{ ...num, fontWeight: 800 }}>{ksh(tot(r => total(r) - r.received))}</td>
@@ -152,8 +177,12 @@ export default function InvoiceGrid({ year, term, classId, className, closed, s,
           </table>
         </div>
       </div>
+      {extrasFor && (
+        <ExtrasBox row={extrasFor.row} anchor={extrasFor.anchor} year={year} term={term} className={className} names={names} s={s} t={t}
+                   onClose={() => setExtrasFor(null)} onSaved={() => { setExtrasFor(null); load(); loadNames(); }} />
+      )}
       <p style={{ fontSize: 12.5, color: t.textMuted }}>
-        Click a figure to change it; Enter saves. <span style={{ color: t.successText }}>Green figures are worked out by the system</span>:
+        Click a figure to change it; Enter saves. Click <b>Extras</b> to list a learner's extras (Saturday classes, swimming, trips…) — each one is added to Amount invoiced and prints by name on the invoice. <span style={{ color: t.successText }}>Green figures are worked out by the system</span>:
         BBF is last term's balance, Amount paid is the receipts typed. Every change is recorded in the activity log.
       </p>
     </div>

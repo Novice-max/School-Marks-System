@@ -433,7 +433,7 @@ public class OfficePrintService {
         }
         if (bd > 0) right.add(new String[]{"", "Balance b/d", money(bd), "b"});
         for (Map<String, Object> c : (List<Map<String, Object>>) a.get("charges"))
-            right.add(new String[]{month, itemName(str(c.get("item"))), money((long) c.get("amount")), ""});
+            right.add(new String[]{month, c.get("name") != null ? str(c.get("name")) : itemName(str(c.get("item"))), money((long) c.get("amount")), ""});
         if (cd > 0) left.add(new String[]{"", "Balance c/d", money(cd), "b"});
         if (cd < 0) right.add(new String[]{"", "Balance c/d", money(-cd), "b"});
         long total = Math.max(bd, 0) + (long) a.get("charged") + Math.max(-cd, 0);
@@ -677,19 +677,32 @@ public class OfficePrintService {
                     {new Text("Lunch @ ").setFont(tr), new Text("Term (Optional)").setFont(ti), lines.getOrDefault("LUNCH", 0L)},
                     {new Text("Uniform").setFont(tr), null, lines.getOrDefault("UNIFORM", 0L)},
             };
+            // Extras (Saturday classes, swimming, trips, ...) follow, each on its own line under its own name
+            List<Map<String, Object>> extras = (List<Map<String, Object>>) r.getOrDefault("extras", List.of());
+            List<Object[]> all = new ArrayList<>(Arrays.asList(items));
+            for (Map<String, Object> e : extras) all.add(new Object[]{new Text(str(e.get("name"))).setFont(tr), null, ((Number) e.get("amount")).longValue(), true});
+            int blanks = Math.max(1, 4 - extras.size());
+            float lineH = all.size() + blanks > 10 ? Math.max(11.5f, rowH * 10f / (all.size() + blanks)) : rowH;
+            Color extraFill = new DeviceRgb(255, 247, 214);
             int no = 0;
-            for (Object[] it : items) {
+            for (Object[] it : all) {
                 no++;
-                t.addCell(invCell(String.valueOf(no), tr, fs, TextAlignment.RIGHT, line, rowH));
+                boolean isExtra = it.length > 3;
+                Color fill = isExtra ? extraFill : null;
+                Cell cNo = invCell(String.valueOf(no), tr, fs, TextAlignment.RIGHT, line, lineH);
+                if (fill != null) cNo.setBackgroundColor(fill);
+                t.addCell(cNo);
                 Paragraph desc = new Paragraph().setMargin(0).add((Text) it[0]);
                 if (it[1] != null) desc.add((Text) it[1]);
-                t.addCell(new Cell().add(desc).setFontSize(fs).setBorder(new SolidBorder(line, 0.75f)).setHeight(rowH)
-                        .setPaddingTop(1.5f).setPaddingBottom(0).setPaddingLeft(4).setVerticalAlignment(VerticalAlignment.MIDDLE));
-                t.addCell(invCell("", tr, fs, TextAlignment.CENTER, line, rowH));
+                Cell cDesc = new Cell().add(desc).setFontSize(fs).setBorder(new SolidBorder(line, 0.75f)).setHeight(lineH)
+                        .setPaddingTop(1.5f).setPaddingBottom(0).setPaddingLeft(4).setVerticalAlignment(VerticalAlignment.MIDDLE);
+                Cell cPrice = invCell("", tr, fs, TextAlignment.CENTER, line, lineH);
                 long v = (Long) it[2];
-                t.addCell(invCell(v == 0 ? "" : v < 0 ? "(" + money(-v) + ")" : money(v), tr, fs, TextAlignment.CENTER, line, rowH));
+                Cell cAmt = invCell(v == 0 ? "" : v < 0 ? "(" + money(-v) + ")" : money(v), tr, fs, TextAlignment.CENTER, line, lineH);
+                if (fill != null) { cDesc.setBackgroundColor(fill); cPrice.setBackgroundColor(fill); cAmt.setBackgroundColor(fill); }
+                t.addCell(cDesc); t.addCell(cPrice); t.addCell(cAmt);
             }
-            for (int i = 0; i < 4; i++) for (int c = 0; c < 4; c++) t.addCell(invCell("", tr, fs, TextAlignment.CENTER, line, rowH));
+            for (int i = 0; i < blanks; i++) for (int c = 0; c < 4; c++) t.addCell(invCell("", tr, fs, TextAlignment.CENTER, line, lineH));
             t.addCell(invCell("", tr, fs, TextAlignment.CENTER, line, 58f));
             t.addCell(invCell("", tr, fs, TextAlignment.CENTER, line, 58f));
             t.addCell(invCell("TOTAL", tb, fs, TextAlignment.CENTER, line, 58f));
@@ -774,7 +787,7 @@ public class OfficePrintService {
         return switch (item) {
             case "REGISTRATION" -> "Registration"; case "TUITION" -> "Tuition"; case "TRANSPORT" -> "Transport";
             case "LUNCH" -> "Lunch"; case "SATURDAY_CLASSES" -> "Saturday classes"; case "PROJECT_TRIP" -> "Project / trip";
-            case "UNIFORM" -> "Uniform"; default -> "Other";
+            case "UNIFORM" -> "Uniform"; case "EXTRA" -> "Extra"; default -> "Other";
         };
     }
 
