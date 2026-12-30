@@ -422,6 +422,17 @@ class RecordsIntegrationTest {
         byte[] bb = call(get("/api/fees/years/2026/class/" + cls + "/black-book"), secretary).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
         assertEquals("%PDF", new String(bb, 0, 4));
+        // Contents on page 1 points at page 2, where the account is; every page says "Page X of Y"
+        try (var pd = new com.itextpdf.kernel.pdf.PdfDocument(new com.itextpdf.kernel.pdf.PdfReader(new java.io.ByteArrayInputStream(bb)))) {
+            int n = pd.getNumberOfPages();
+            assertEquals(2, n);
+            String p1 = com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor.getTextFromPage(pd.getPage(1));
+            String p2 = com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor.getTextFromPage(pd.getPage(2));
+            assertTrue(p1.contains("CONTENTS") && p1.contains("Page 1 of 2") && p1.contains("2026"), p1);
+            String adm = jdbc.queryForObject("SELECT admission_number FROM students WHERE student_id = ?", String.class, g);
+            assertTrue(java.util.regex.Pattern.compile("1 " + adm + " .+ 2\\b").matcher(p1).find(), p1);
+            assertTrue(p2.contains("Adm " + adm) && p2.contains("Page 2 of 2"), p2);
+        }
         assertEquals(1, feeService.classBook("2026", 1, cls).size());
         call(get("/api/fees/years/2026/class/999999/black-book"), secretary).andExpect(status().isBadRequest());
         assertEquals(1, feeService.yearBook("2026", cls).size());

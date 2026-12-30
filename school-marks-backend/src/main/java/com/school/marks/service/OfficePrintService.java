@@ -111,7 +111,8 @@ public class OfficePrintService {
                 PdfDocumentEvent de = (PdfDocumentEvent) e;
                 PdfPage page = de.getPage();
                 Rectangle ps = page.getPageSize();
-                if (logo != null) {
+                // the front page of a book with a year mark shows the year instead of the logo
+                if (logo != null && !(frontMark != null && pdf.getPageNumber(page) == 1)) {
                     float w = 354f;                                   // 125 mm
                     float h = w * logo.getHeight() / logo.getWidth();
                     PdfCanvas under = new PdfCanvas(page.newContentStreamBefore(), page.getResources(), pdf);
@@ -122,20 +123,49 @@ public class OfficePrintService {
                 }
                 PdfCanvas over = new PdfCanvas(page);
                 String printed = "Printed " + LocalDate.now(ZoneId.of("Africa/Nairobi")).format(LONG);
-                String num = "Page " + pdf.getPageNumber(page);
                 over.beginText().setFontAndSize(reg, 7.5f).setFillColor(MUTED)
                         .moveText(MARGIN, 20).showText(printed).endText();
-                over.beginText().setFontAndSize(reg, 7.5f).setFillColor(MUTED)
-                        .moveText(ps.getWidth() - MARGIN - reg.getWidth(num, 7.5f), 20).showText(num).endText();
                 over.release();
             } catch (Exception ex) {
                 log.warn("Page decoration failed", ex);   // never lose the list over a watermark
             }
         }
 
-        byte[] finish() {
+        /** Big slanted text behind the first page (e.g. the black book's year); null = none. */
+        String frontMark;
+
+        /** Closes the PDF, then writes "Page X of Y" on every page (and the front-page mark). */
+        byte[] finish() throws Exception {
             doc.close();
-            return out.toByteArray();
+            ByteArrayOutputStream done = new ByteArrayOutputStream();
+            try (PdfDocument d = new PdfDocument(new com.itextpdf.kernel.pdf.PdfReader(new java.io.ByteArrayInputStream(out.toByteArray())),
+                                                 new PdfWriter(done))) {
+                PdfFont f = PdfFontFactory.createFont(StandardFonts.HELVETICA);
+                PdfFont fb = PdfFontFactory.createFont(StandardFonts.HELVETICA_BOLD);
+                int n = d.getNumberOfPages();
+                for (int i = 1; i <= n; i++) {
+                    PdfPage page = d.getPage(i);
+                    Rectangle ps = page.getPageSize();
+                    if (i == 1 && frontMark != null) {
+                        float size = 190f;
+                        float w = fb.getWidth(frontMark, size);
+                        double a = Math.toRadians(52);
+                        float cx = ps.getWidth() / 2, cy = ps.getHeight() / 2 - 30;
+                        PdfCanvas under = new PdfCanvas(page.newContentStreamBefore(), page.getResources(), d);
+                        under.saveState().setExtGState(new PdfExtGState().setFillOpacity(0.075f))
+                             .beginText().setFontAndSize(fb, size).setFillColor(NAVY)
+                             .setTextMatrix((float) Math.cos(a), (float) Math.sin(a), (float) -Math.sin(a), (float) Math.cos(a),
+                                     cx - (float) Math.cos(a) * w / 2 + (float) Math.sin(a) * size * 0.35f,
+                                     cy - (float) Math.sin(a) * w / 2 - (float) Math.cos(a) * size * 0.35f)
+                             .showText(frontMark).endText().restoreState().release();
+                    }
+                    String num = "Page " + i + " of " + n;
+                    PdfCanvas over = new PdfCanvas(page);
+                    over.beginText().setFontAndSize(f, 7.5f).setFillColor(MUTED)
+                        .moveText(ps.getWidth() - MARGIN - f.getWidth(num, 7.5f), 20).showText(num).endText().release();
+                }
+            }
+            return done.toByteArray();
         }
 
         // ── building blocks ──
@@ -378,7 +408,18 @@ public class OfficePrintService {
      */
     @SuppressWarnings("unchecked")
     public byte[] yearBlackBook(String year, String className, List<Map<String, Object>> accounts) throws Exception {
+        // Pass 1 lays the book out and notes the page(s) each account lands on; pass 2 prints it
+        // with those page numbers in the contents. Both passes are the same size, so pages match.
+        Map<Integer, int[]> pages = new HashMap<>();
+        blackBook(year, className, accounts, pages, true);
+        return blackBook(year, className, accounts, pages, false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private byte[] blackBook(String year, String className, List<Map<String, Object>> accounts,
+                             Map<Integer, int[]> pages, boolean measuring) throws Exception {
         Pdf p = new Pdf();
+        p.frontMark = year;
         long net = 0;
         for (Map<String, Object> a : accounts) {
             List<Map<String, Object>> terms = (List<Map<String, Object>>) a.get("terms");
@@ -392,8 +433,38 @@ public class OfficePrintService {
             p.doc.add(new Paragraph("No fees or receipts for this class in " + year + ".").setFont(p.italic).setFontColor(MUTED));
             return p.finish();
         }
+
+        // Contents: every learner and the page their account is on
+        p.doc.add(new Paragraph("CONTENTS").setFont(p.bold).setFontSize(9.5f).setFontColor(NAVY)
+                .setCharacterSpacing(1.5f).setMarginTop(10).setMarginBottom(3));
+        Table toc = new Table(UnitValue.createPercentArray(new float[]{7, 11, 66, 16})).useAllAvailableWidth();
+        String[] th = {"No", "Adm", "Learner", "Page"};
+        for (int i = 0; i < th.length; i++)
+            toc.addHeaderCell(new Cell().setBorder(Border.NO_BORDER).setBorderBottom(new SolidBorder(NAVY, 1f))
+                    .setPadding(2).setPaddingLeft(4).setPaddingRight(4)
+                    .setTextAlignment(i == 3 ? TextAlignment.RIGHT : TextAlignment.LEFT)
+                    .add(new Paragraph(th[i]).setFont(p.bold).setFontSize(8.5f).setFontColor(BOOK_RED).setMargin(0)));
+        for (int i = 0; i < accounts.size(); i++) {
+            Map<String, Object> a = accounts.get(i);
+            int[] pg = pages.get(i);
+            String where = measuring || pg == null ? "00–00" : pg[0] == pg[1] ? String.valueOf(pg[0]) : pg[0] + "–" + pg[1];
+            String extra = str(a.get("status")).equals("ACTIVE") ? "" : str(a.get("status")).equals("GRADUATED") ? "  (graduated)" : "  (left)";
+            String[] v = {String.valueOf(i + 1), str(a.get("admissionNumber")), str(a.get("fullName")), where};
+            for (int c = 0; c < 4; c++) {
+                Paragraph para = new Paragraph(v[c]).setFontSize(9).setMargin(0);
+                if (c == 2 && !extra.isEmpty()) para.add(new Text(extra).setFontColor(MUTED).setFontSize(7.5f));
+                if (c == 3) para.setFont(p.bold);
+                toc.addCell(new Cell().setBorder(Border.NO_BORDER).setPadding(1.6f).setPaddingLeft(4).setPaddingRight(4)
+                        .setBorderBottom(new com.itextpdf.layout.borders.DottedBorder(new DeviceRgb(190, 190, 190), 0.6f))
+                        .setTextAlignment(c == 3 ? TextAlignment.RIGHT : TextAlignment.LEFT).add(para));
+            }
+        }
+        p.doc.add(toc);
+        p.doc.add(new AreaBreak());
+
         int schoolYear = Integer.parseInt(year);
-        for (Map<String, Object> a : accounts) {
+        for (int i = 0; i < accounts.size(); i++) {
+            Map<String, Object> a = accounts.get(i);
             List<Map<String, Object>> terms = (List<Map<String, Object>>) a.get("terms");
             long last = (long) terms.get(terms.size() - 1).get("cd");
             String status = last == 0 ? "NIL" : last > 0 ? "owes " + money(last) : "in credit " + money(-last);
@@ -416,9 +487,25 @@ public class OfficePrintService {
                         .setMarginTop(5).setMarginBottom(0));
                 account.add(termTable(p, t, com.school.marks.service.FeeService.termMonth(term), schoolYear));
             }
+            if (measuring) account.setNextRenderer(new PageNoter(account, i, pages));
             p.doc.add(account);
         }
         return p.finish();
+    }
+
+    /** Notes the first and last page an account is drawn on (an account that runs over has two). */
+    private static final class PageNoter extends com.itextpdf.layout.renderer.DivRenderer {
+        private final int key;
+        private final Map<Integer, int[]> pages;
+        PageNoter(com.itextpdf.layout.element.Div d, int key, Map<Integer, int[]> pages) { super(d); this.key = key; this.pages = pages; }
+        @Override public com.itextpdf.layout.renderer.IRenderer getNextRenderer() {
+            return new PageNoter((com.itextpdf.layout.element.Div) modelElement, key, pages);
+        }
+        @Override public void draw(com.itextpdf.layout.renderer.DrawContext ctx) {
+            super.draw(ctx);
+            int pg = getOccupiedArea().getPageNumber();
+            pages.merge(key, new int[]{pg, pg}, (o, x) -> new int[]{Math.min(o[0], pg), Math.max(o[1], pg)});
+        }
     }
 
     /** One term of one account: receipts left, fees right, balanced and double-ruled. */
