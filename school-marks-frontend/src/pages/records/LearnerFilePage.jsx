@@ -94,7 +94,8 @@ export default function LearnerFilePage() {
   const save = async () => {
     setSaving(true);
     try {
-      await updateStudent(st.studentId, edit);
+      const { admissionNumber, ...rest } = edit;
+      await updateStudent(st.studentId, isSuperAdmin(user) ? edit : rest);
       toast.success('Record saved');
       setEditing(false);
       if (params.get('edit')) setParams({}, { replace: true });
@@ -216,7 +217,12 @@ export default function LearnerFilePage() {
                 {FIELDS.map(f => (
                   <div key={f.key} style={s.field}>
                     <label style={s.label}>{f.label}{f.required ? ' *' : ''}</label>
-                    {f.type === 'grade' ? (
+                    {f.key === 'admissionNumber' && !isSuperAdmin(user) ? (
+                      <div style={{ ...s.input, display: 'flex', alignItems: 'center', gap: 8, opacity: 0.85, cursor: 'not-allowed', boxSizing: 'border-box' }}
+                           title="Only the super admin can change an admission number">
+                        <span aria-hidden>🔒</span><b>{st.admissionNumber}</b>
+                      </div>
+                    ) : f.type === 'grade' ? (
                       <select style={s.input} value={edit[f.key] ?? ''} onChange={e => setEdit({ ...edit, [f.key]: e.target.value })}>
                         <option value="">— not recorded —</option>
                         {GRADES.filter(([g]) => g <= (st.classRoom?.gradeLevel ?? 9)).map(([g, n]) => <option key={g} value={g}>{n}</option>)}

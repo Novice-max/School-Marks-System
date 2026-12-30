@@ -8,7 +8,7 @@ import { canWriteRecords } from '../../utils/roles';
 import { classLabel, todayNairobi } from './recordsUi';
 
 const EMPTY = {
-  firstName: '', lastName: '', admissionNumber: '', gender: 'Male', dateOfBirth: '', admissionDate: '',
+  firstName: '', lastName: '', gender: 'Male', dateOfBirth: '', admissionDate: '',
   birthCertificateNumber: '', kemisUli: '', assessmentNumber: '', previousSchool: '',
 };
 
@@ -40,7 +40,7 @@ export default function AdmitPage() {
     setSaving(true);
     try {
       const { data } = await admitStudent({ ...form, classId: Number(classId), confirmDuplicate,
-        admissionNumber: form.admissionNumber.trim() || next, admissionDate: form.admissionDate || todayNairobi() });
+        admissionDate: form.admissionDate || todayNairobi() });
       toast.success(`${data.firstName} ${data.lastName} admitted · No. ${data.admissionNumber}`);
       navigate(`/records/learner/${data.studentId}?new=1`);
     } catch (err) {
@@ -85,7 +85,13 @@ export default function AdmitPage() {
             </select>
           </div>
           {field('dateOfBirth', 'Date of birth', 'date')}
-          {field('admissionNumber', 'Admission No.', 'text', { placeholder: next ? `${next} (next free)` : '', hint: 'Leave empty to use the next free number' })}
+          <div style={s.field}>
+            <label style={s.label}>Admission No.</label>
+            <div style={{ ...s.input, display: 'flex', alignItems: 'center', gap: 8, opacity: 0.85, cursor: 'not-allowed', boxSizing: 'border-box' }}>
+              <span aria-hidden>🔒</span><b>{next || '…'}</b>
+            </div>
+            <span style={{ fontSize: 11, color: t.textFaint }}>Given by the system when you admit — it can't be typed</span>
+          </div>
           {field('admissionDate', 'Admission date', 'date', { hint: 'Empty = today' })}
         </div>
         <h3 style={{ ...s.cardTitle, margin: '8px 0 0' }}>Documents & numbers <span style={{ fontWeight: 400, color: t.textFaint, fontSize: 13 }}>(fill in what you have)</span></h3>

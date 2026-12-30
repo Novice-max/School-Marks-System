@@ -3,7 +3,6 @@ package com.school.marks.service;
 import com.school.marks.model.*;
 import com.school.marks.repository.*;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,23 +31,23 @@ public class RecordsService {
     private final AcademicYearService academicYearService;
     private final AuditService audit;
 
-    /**
-     * Where the search for a free admission number starts (env ADMISSION_NUMBER_FLOOR,
-     * default 1116). The system suggests the first unused number from here up, so a
-     * number freed by a cancelled admission (1116) is used again before 1118, 1119…
-     * Set it to 0 to always suggest highest + 1.
-     */
-    @Value("${app.records.admission-floor:1116}")
-    private long admissionFloor;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     // ═══════════════════════ admission numbers ═══════════════════════
 
+    /**
+     * The next admission number: always one above the highest ever used. Numbers are never
+     * handed out twice — a gap (cancelled admission, deleted learner) stays a gap.
+     */
     @Transactional(readOnly = true)
     public String nextAdmissionNumber() {
         Long max = studentRepository.maxNumericAdmissionNumber();
-        long n = admissionFloor > 0 ? admissionFloor : (max == null ? 1 : max + 1);
-        while (studentRepository.existsByAdmissionNumber(String.valueOf(n))) n++;
-        return String.valueOf(n);
+        return String.valueOf(max == null ? 1 : max + 1);
+    }
+
+    private static boolean isSuperAdmin() {
+        var a = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return a != null && a.getAuthorities().stream().anyMatch(g -> "SUPERADMIN".equals(g.getAuthority()));
     }
 
     // ═══════════════════════ admit / edit ═══════════════════════
@@ -75,12 +74,10 @@ public class RecordsService {
         if (!currentYear.equals(classRoom.getAcademicYear()))
             throw new IllegalArgumentException("New learners can only be admitted to a " + currentYear + " class.");
 
-        String adm = str(body, "admissionNumber");
-        if (adm == null) adm = nextAdmissionNumber();
-        if (!adm.matches("\\d{1,9}"))
-            throw new IllegalArgumentException("Admission number must be a plain number (digits only)");
-        if (studentRepository.existsByAdmissionNumber(adm))
-            throw new IllegalArgumentException("Admission number " + adm + " is already taken");
+        // The system gives the number; anything typed is ignored. The lock makes two admissions
+        // at the same moment wait for each other, so they can't both get the same number.
+        jdbc.execute("SELECT pg_advisory_xact_lock(1117001)");
+        String adm = nextAdmissionNumber();
 
         if (!Boolean.TRUE.equals(body.get("confirmDuplicate"))) {
             List<Map<String, Object>> same = studentRepository.findBySameName(first, last).stream()
@@ -121,6 +118,8 @@ public class RecordsService {
             String adm = str(body, "admissionNumber");
             if (adm == null) throw new IllegalArgumentException("Admission number can't be empty");
             if (!adm.equals(s.getAdmissionNumber())) {
+                if (!isSuperAdmin())
+                    throw new IllegalArgumentException("Only the super admin can change an admission number");
                 if (!adm.matches("\\d{1,9}"))
                     throw new IllegalArgumentException("Admission number must be a plain number (digits only)");
                 studentRepository.findByAdmissionNumber(adm).ifPresent(o -> {

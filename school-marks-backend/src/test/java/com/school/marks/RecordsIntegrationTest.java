@@ -144,28 +144,38 @@ class RecordsIntegrationTest {
     // ── admissions ──
 
     @Test
-    void admissionNumbersFillTheFreedNumberFirst() throws Exception {
-        // In use: 1115 and 1117. 1116 was a cancelled admission → it is offered first.
+    void admissionNumbersAreGivenByTheSystemAndNeverReused() throws Exception {
+        // In use: 1115 and 1117 (1116 is a gap, e.g. a cancelled admission) → next is 1118, gaps are never refilled
         Student s1115 = studentRepo.save(Student.builder().firstName("A").lastName("B").admissionNumber("1115").classRoom(g4).build());
         enrollments.enrollNew(s1115, g4);
-        JsonNode next = body(call(get("/api/records/next-admission-number"), secretary).andExpect(status().isOk()));
-        assertEquals("1116", next.get("admissionNumber").asText());
+        assertEquals("1118", body(call(get("/api/records/next-admission-number"), secretary).andExpect(status().isOk())).get("admissionNumber").asText());
 
-        JsonNode a = body(call(post("/api/records/students").content(admitBody("Ken", "Otieno", null)), secretary)
-                .andExpect(status().isOk()));
-        assertEquals("1116", a.get("admissionNumber").asText());
-        JsonNode b = body(call(post("/api/records/students").content(admitBody("Lucy", "Akinyi", null)), secretary)
-                .andExpect(status().isOk()));
-        assertEquals("1118", b.get("admissionNumber").asText());   // 1117 is taken
-        assertEquals("1119", body(call(get("/api/records/next-admission-number"), secretary)).get("admissionNumber").asText());
+        JsonNode a = body(call(post("/api/records/students").content(admitBody("Ken", "Otieno", null)), secretary).andExpect(status().isOk()));
+        assertEquals("1118", a.get("admissionNumber").asText());
+        // A typed number is ignored — even a taken one, even junk
+        JsonNode b = body(call(post("/api/records/students").content(admitBody("Lucy", "Akinyi", "1116")), secretary).andExpect(status().isOk()));
+        assertEquals("1119", b.get("admissionNumber").asText());
+        JsonNode c = body(call(post("/api/records/students").content(admitBody("Bad", "Num", "A-12")), secretary).andExpect(status().isOk()));
+        assertEquals("1120", c.get("admissionNumber").asText());
 
-        // Taken, or not a plain number → refused
-        call(post("/api/records/students").content(admitBody("Dup", "Num", "1116")), secretary).andExpect(status().isBadRequest());
-        call(post("/api/records/students").content(admitBody("Bad", "Num", "A-12")), secretary).andExpect(status().isBadRequest());
+        // Two admissions at the same moment get different numbers
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var f1 = pool.submit(() -> body(call(post("/api/records/students").content(admitBody("Twin", "One", null)), secretary)).get("admissionNumber").asText());
+        var f2 = pool.submit(() -> body(call(post("/api/records/students").content(admitBody("Twin", "Two", null)), secretary)).get("admissionNumber").asText());
+        java.util.Set<String> got = java.util.Set.of(f1.get(), f2.get());
+        pool.shutdown();
+        assertEquals(java.util.Set.of("1121", "1122"), got);
 
-        // Each admission starts an enrollment
+        // Only the super admin can change a number later
+        String id = a.get("studentId").asText();
+        call(put("/api/records/students/" + id).content("{\"admissionNumber\":\"1116\"}"), secretary).andExpect(status().isBadRequest());
+        call(put("/api/records/students/" + id).content("{\"admissionNumber\":\"1116\"}"), admin).andExpect(status().isBadRequest());
+        call(put("/api/records/students/" + id).content("{\"admissionNumber\":\"1118\"}"), secretary).andExpect(status().isOk());   // unchanged is fine
+        call(put("/api/records/students/" + id).content("{\"admissionNumber\":\"1116\"}"), superadmin).andExpect(status().isOk());
+        call(put("/api/records/students/" + id).content("{\"admissionNumber\":\"1117\"}"), superadmin).andExpect(status().isBadRequest()); // someone else's
+
         long open = jdbc.queryForObject("SELECT count(*) FROM student_enrollments WHERE outcome='IN_PROGRESS'", Long.class);
-        assertEquals(4, open);
+        assertEquals(7, open);
     }
 
     @Test
@@ -198,7 +208,7 @@ class RecordsIntegrationTest {
         call(put("/api/records/students/" + other.get("studentId").asText()).content("{\"kemisUli\":\"AB123456\"}"), secretary)
                 .andExpect(status().isBadRequest());
         // changing the admission number to someone else's is refused
-        call(put("/api/records/students/" + other.get("studentId").asText()).content("{\"admissionNumber\":\"1117\"}"), secretary)
+        call(put("/api/records/students/" + other.get("studentId").asText()).content("{\"admissionNumber\":\"1117\"}"), superadmin)
                 .andExpect(status().isBadRequest());
 
         JsonNode prof = body(call(get("/api/records/students/" + existing.getStudentId()), head));
@@ -286,7 +296,7 @@ class RecordsIntegrationTest {
         // Mary (Grade 4): no guardian, no birth cert, has DOB, no KEMIS, no assessment
         JsonNode sum = body(call(get("/api/records/summary"), secretary).andExpect(status().isOk()));
         assertEquals(1, sum.get("active").asInt());
-        assertEquals("1116", sum.get("nextAdmissionNumber").asText());
+        assertEquals("1118", sum.get("nextAdmissionNumber").asText());
         Map<String, Integer> gaps = new java.util.HashMap<>();
         sum.get("gaps").forEach(g -> gaps.put(g.get("key").asText(), g.get("missing").asInt()));
         assertEquals(Map.of("guardian", 1, "birth-cert", 1, "dob", 0, "kemis", 1, "assessment", 1), gaps);
