@@ -511,9 +511,12 @@ class RecordsIntegrationTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
         assertEquals("%PDF", new String(pdf, 0, 4));
         java.nio.file.Files.write(java.nio.file.Path.of("/tmp/test-invoices.pdf"), pdf);
-        call(post("/api/fees/terms/2027/1/print-invoices.pdf").content("{\"studentIds\":[" + mary + "],\"date\":\"2027-02-01\"}"), secretary).andExpect(status().isOk());
-        assertEquals(1, jdbc.queryForObject("SELECT invoice_no FROM fee_invoices WHERE student_id = ? AND academic_year = '2027' AND term = 1", Integer.class, mary));
+        // Reprint with no date: keeps number and date. Reprint with a date: same number, the new date.
+        call(post("/api/fees/terms/2027/1/print-invoices.pdf").content("{\"studentIds\":[" + mary + "]}"), secretary).andExpect(status().isOk());
         assertEquals("2027-01-05", jdbc.queryForObject("SELECT invoice_date::text FROM fee_invoices WHERE student_id = ?", String.class, mary));
+        call(post("/api/fees/terms/2027/1/print-invoices.pdf").content("{\"studentIds\":[" + mary + "],\"date\":\"2026-12-20\"}"), secretary).andExpect(status().isOk());
+        assertEquals(1, jdbc.queryForObject("SELECT invoice_no FROM fee_invoices WHERE student_id = ? AND academic_year = '2027' AND term = 1", Integer.class, mary));
+        assertEquals("2026-12-20", jdbc.queryForObject("SELECT invoice_date::text FROM fee_invoices WHERE student_id = ?", String.class, mary));
         assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM fee_invoices", Long.class));
 
         // Term 2: nothing charged yet, but Term 1's unpaid balance (incl. Saturday classes) is carried: own numbering

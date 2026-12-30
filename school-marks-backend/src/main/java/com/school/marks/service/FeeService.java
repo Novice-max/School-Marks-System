@@ -584,12 +584,15 @@ public class FeeService {
 
     /**
      * Gives invoice numbers to the chosen learners who don't have one yet for this term (next number,
-     * in the order given, dated {@code date}), and returns their rows ready to print.
+     * in the order given), and returns their rows ready to print. With a date, every invoice printed now
+     * carries that date (an older invoice's saved date is changed to it; its number never changes).
+     * Without a date, new invoices are dated today and older ones keep their saved date.
      * studentIds empty = every learner of the class (or school) that class prints take.
      */
     @Transactional
     public List<Map<String, Object>> issueInvoices(String year, int term, Long classId, List<Long> studentIds, LocalDate date) {
-        if (date == null) date = LocalDate.now(ZoneId.of("Africa/Nairobi"));
+        LocalDate chosenDate = date;
+        LocalDate today = LocalDate.now(ZoneId.of("Africa/Nairobi"));
         List<Map<String, Object>> all = printRows(year, term, classId);
         List<Map<String, Object>> chosen = new ArrayList<>();
         if (studentIds == null || studentIds.isEmpty()) {
@@ -612,11 +615,19 @@ public class FeeService {
         int next = max == null ? 1 : max + 1;
         String user = currentUser();
         for (Map<String, Object> r : chosen) {
-            if (r.get("invoiceNo") != null) continue;
+            if (r.get("invoiceNo") != null) {
+                if (chosenDate != null && !chosenDate.toString().equals(r.get("invoiceDate"))) {
+                    jdbc.update("UPDATE fee_invoices SET invoice_date = ? WHERE student_id = ? AND academic_year = ? AND term = ?",
+                            chosenDate, r.get("studentId"), year, term);
+                    r.put("invoiceDate", chosenDate.toString());
+                }
+                continue;
+            }
+            LocalDate d = chosenDate != null ? chosenDate : today;
             jdbc.update("INSERT INTO fee_invoices (student_id, academic_year, term, invoice_no, invoice_date, issued_by, issued_at) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, now())", r.get("studentId"), year, term, next, date, user);
+                    + "VALUES (?, ?, ?, ?, ?, ?, now())", r.get("studentId"), year, term, next, d, user);
             r.put("invoiceNo", next);
-            r.put("invoiceDate", date.toString());
+            r.put("invoiceDate", d.toString());
             next++;
         }
         return chosen;

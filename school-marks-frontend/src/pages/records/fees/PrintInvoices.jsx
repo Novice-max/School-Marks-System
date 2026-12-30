@@ -3,19 +3,16 @@ import toast from 'react-hot-toast';
 import { getPrintInvoices, printInvoicesPdf } from '../../../api/client';
 import { ksh, deliver, errorText } from './feesUi';
 
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-
 /**
  * Learners' invoices, one A4 page each, laid out like the school's invoice. An invoice gets its
- * number (and the date chosen here) the first time it is printed; reprints keep both.
+ * number the first time it is printed and keeps it. The date: whatever is chosen here goes on every
+ * invoice printed now (reprints included); with no date chosen, new invoices get today's date and
+ * reprints keep the date they already have.
  */
 export default function PrintInvoices({ year, term, classes, classId, setClassId, s, t }) {
   const [rows, setRows] = useState(null);
   const [ticked, setTicked] = useState([]);
-  const [date, setDate] = useState(today());
+  const [date, setDate] = useState('');   // '' = keep each invoice's saved date (today for new ones)
   const [busy, setBusy] = useState('');
 
   const load = useCallback(() => {
@@ -33,7 +30,7 @@ export default function PrintInvoices({ year, term, classes, classId, setClassId
   const print = async (key, body, name) => {
     setBusy(key);
     try {
-      deliver((await printInvoicesPdf(year, term, { date, ...body })).data, name, 'application/pdf');
+      deliver((await printInvoicesPdf(year, term, { date: date || null, ...body })).data, name, 'application/pdf');
       load();
     } catch (e) { toast.error(await errorText(e, 'Could not make the invoices')); }
     finally { setBusy(''); }
@@ -56,7 +53,11 @@ export default function PrintInvoices({ year, term, classes, classId, setClassId
         </select>
         <label style={{ color: t.textMuted, fontSize: 14, display: 'inline-flex', gap: 8, alignItems: 'center' }}>
           Invoice date
-          <input type="date" style={{ ...s.input, width: 160 }} value={date} onChange={e => setDate(e.target.value)} />
+          <input type="date" style={{ ...s.input, width: 160, borderColor: date ? t.accent : undefined }} value={date} onChange={e => setDate(e.target.value)} />
+          {date
+            ? <button type="button" onClick={() => setDate('')} title="Stop using this date"
+                      style={{ border: 0, background: 'transparent', color: t.textMuted, cursor: 'pointer', font: 'inherit', fontSize: 13 }}>✕ clear</button>
+            : <span style={{ fontSize: 12, color: t.textFaint }}>not set: reprints keep their date</span>}
         </label>
         <span style={{ flex: 1 }} />
         <button style={{ ...s.btnCancel, color: t.text, padding: '10px 16px' }} disabled={!!busy || ticked.length === 0}
@@ -73,7 +74,9 @@ export default function PrintInvoices({ year, term, classes, classId, setClassId
         </button>
       </div>
       <p style={{ color: t.textMuted, fontSize: 13, marginTop: 0 }}>
-        One A4 page per learner. The invoice number and date are given the first time an invoice is printed and stay the same on every reprint.
+        One A4 page per learner. The invoice number is given the first time an invoice is printed and never changes.
+        {date ? <> Every invoice you print now will be dated <b style={{ color: t.text }}>{date.split('-').reverse().join('/')}</b>, reprints included.</>
+              : ' Pick an invoice date to put that date on every invoice you print (reprints included); leave it empty to keep each invoice\'s date (today for new ones).'}
         Class and school prints leave out learners with nothing to pay and learners who have left.
       </p>
 
